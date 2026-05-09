@@ -4,19 +4,20 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { Terminal, AlertTriangle, Info, Zap, CircleDot } from 'lucide-react';
+import { Terminal, AlertTriangle, Info, Zap, CircleDot, ShieldAlert } from 'lucide-react';
 import type { BotLogEntry } from '@/lib/trading-store';
 
-const levelConfig = {
+const levelConfig: Record<string, { icon: typeof Info; color: string; bg: string }> = {
   INFO: { icon: Info, color: 'text-muted-foreground', bg: 'bg-muted/50' },
   WARN: { icon: AlertTriangle, color: 'text-amber-600', bg: 'bg-amber-50' },
   ERROR: { icon: AlertTriangle, color: 'text-red-500', bg: 'bg-red-50' },
   SIGNAL: { icon: Zap, color: 'text-emerald-600', bg: 'bg-emerald-50' },
   TRADE: { icon: CircleDot, color: 'text-violet-600', bg: 'bg-violet-50' },
+  REJECTION: { icon: ShieldAlert, color: 'text-orange-600', bg: 'bg-orange-50' },
 };
 
 function LogEntry({ log }: { log: BotLogEntry }) {
-  const cfg = levelConfig[log.level];
+  const cfg = levelConfig[log.level] || levelConfig.INFO;
   const Icon = cfg.icon;
   const time = new Date(log.timestamp).toLocaleTimeString('en-IN', {
     hour: '2-digit',

@@ -215,14 +215,20 @@ function SignalCard({ signal }: { signal: Signal }) {
               <Badge
                 variant="outline"
                 className={`text-[9px] px-1 py-0 h-4 ${
-                  regimeInfo.regime === 'TRENDING_UP'
+                  regimeInfo.regime === 'TRENDING'
                     ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
-                    : regimeInfo.regime === 'TRENDING_DOWN'
+                    : regimeInfo.regime === 'OVEREXTENDED'
                       ? 'bg-red-500/15 text-red-600 border-red-500/30'
-                      : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                      : regimeInfo.regime === 'LOW_VOLATILITY'
+                        ? 'bg-slate-500/15 text-slate-500 border-slate-500/30'
+                        : regimeInfo.regime === 'LUNCH_SESSION'
+                          ? 'bg-purple-500/15 text-purple-600 border-purple-500/30'
+                          : regimeInfo.regime === 'OPENING_VOLATILITY'
+                            ? 'bg-orange-500/15 text-orange-600 border-orange-500/30'
+                            : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
                 }`}
               >
-                {regimeInfo.regime === 'TRENDING_UP' ? '📈' : regimeInfo.regime === 'TRENDING_DOWN' ? '📉' : '⛔'} {regimeInfo.regime.replace('_', ' ')}
+                {regimeInfo.regime === 'TRENDING' ? '📈' : regimeInfo.regime === 'CHOPPY' ? '〰️' : regimeInfo.regime === 'LOW_VOLATILITY' ? '😴' : regimeInfo.regime === 'LUNCH_SESSION' ? '🍽️' : regimeInfo.regime === 'OPENING_VOLATILITY' ? '⚡' : regimeInfo.regime === 'OVEREXTENDED' ? '🚀' : '⛔'} {regimeInfo.regime.replace(/_/g, ' ')}
               </Badge>
             )}
             <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${sConfig.bg} ${sConfig.color} ${sConfig.border}`}>

@@ -438,7 +438,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
               <div className="flex justify-between">
                 <span className="text-muted-foreground">ATR</span>
                 <span className={`font-mono font-medium ${
-                  stock.indicators.atr / stock.indicators.vwap * 100 >= 0.3 ? 'text-emerald-600' : 'text-muted-foreground'
+                  (stock.indicators.vwap > 0 ? stock.indicators.atr / stock.indicators.vwap * 100 : 0) >= 0.3 ? 'text-emerald-600' : 'text-muted-foreground'
                 }`}>
                   {stock.indicators.atr.toFixed(2)}
                 </span>

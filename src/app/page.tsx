@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, useEffect } from 'react';
+import dynamic from 'next/dynamic';
 import { useTradingBot } from '@/hooks/use-trading-bot';
 import { useTradingStore } from '@/lib/trading-store';
 import { BotControls } from '@/components/trading/bot-controls';
@@ -11,7 +12,11 @@ import { MarketScanner } from '@/components/trading/market-scanner';
 import { ConfigPanel } from '@/components/trading/config-panel';
 import { ActivityLog } from '@/components/trading/activity-log';
 import { TradeHistory } from '@/components/trading/trade-history';
-import { PerformanceMetrics } from '@/components/trading/performance-metrics';
+import { TradeRejections } from '@/components/trading/trade-rejections';
+const PerformanceMetrics = dynamic(
+  () => import('@/components/trading/performance-metrics').then(m => ({ default: m.PerformanceMetrics })),
+  { ssr: false, loading: () => <div className="h-48 flex items-center justify-center text-muted-foreground text-sm">Loading charts...</div> }
+);
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
 import { Bot, Radio, Clock, Play, Square, Loader2, Database, Wifi, WifiOff } from 'lucide-react';
@@ -202,10 +207,14 @@ export default function TradingDashboard() {
             <Tabs defaultValue="log" className="w-full">
               <TabsList className="w-full h-8">
                 <TabsTrigger value="log" className="text-xs flex-1">Activity Log</TabsTrigger>
+                <TabsTrigger value="rejections" className="text-xs flex-1">Rejections</TabsTrigger>
                 <TabsTrigger value="history" className="text-xs flex-1">Trade History</TabsTrigger>
               </TabsList>
               <TabsContent value="log" className="mt-2">
                 <ActivityLog />
+              </TabsContent>
+              <TabsContent value="rejections" className="mt-2">
+                <TradeRejections />
               </TabsContent>
               <TabsContent value="history" className="mt-2">
                 <TradeHistory />
