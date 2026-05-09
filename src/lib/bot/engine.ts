@@ -1,6 +1,7 @@
 import { calculateAllIndicators } from './indicators';
 import { runDetailedStrategy, isOppositeSignal, checkExitConditions } from './strategy';
 import { RiskManager } from './risk-manager';
+import { calculateOpeningRange, isSessionTradable, getMarketSession } from './regimeFilter';
 import {
   fetchLiveQuotes,
   fetchHistoricalCandles,
@@ -12,7 +13,7 @@ import {
   registerDynamicSymbol,
   clearCandleCache,
 } from './market-data';
-import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult, ExitSignal } from './types';
+import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult, ExitSignal, SignalType } from './types';
 
 // ============================================================
 // Persistent engine state (survives HMR via globalThis)
@@ -40,20 +41,22 @@ interface EngineState {
   lastTradeTime: Map<string, number>;
 }
 
-const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE_V3__' as const;
-const OLD_GLOBAL_KEY = '__INTRADAY_BOT_ENGINE_V2__' as const;
+const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE_V4__' as const;
 
-// Clean up old engine if it exists (from previous version)
-function cleanupOldEngine() {
-  const oldEngine = (globalThis as any)[OLD_GLOBAL_KEY];
-  if (oldEngine) {
-    if (oldEngine.isRunning) {
-      if (oldEngine.scanTimer) clearInterval(oldEngine.scanTimer);
-      if (oldEngine.tickTimer) clearInterval(oldEngine.tickTimer);
-      oldEngine.isRunning = false;
+// Clean up old engines from previous versions
+function cleanupOldEngines() {
+  const oldKeys = ['__INTRADAY_BOT_ENGINE_V2__', '__INTRADAY_BOT_ENGINE_V3__'];
+  for (const key of oldKeys) {
+    const oldEngine = (globalThis as any)[key];
+    if (oldEngine) {
+      if (oldEngine.isRunning) {
+        if (oldEngine.scanTimer) clearInterval(oldEngine.scanTimer);
+        if (oldEngine.tickTimer) clearInterval(oldEngine.tickTimer);
+        oldEngine.isRunning = false;
+      }
+      delete (globalThis as any)[key];
+      console.log(`[engine] Cleaned up old engine: ${key}`);
     }
-    delete (globalThis as any)[OLD_GLOBAL_KEY];
-    console.log('[engine] Cleaned up old V2 engine');
   }
 }
 
@@ -63,7 +66,7 @@ const DEFAULT_WATCHLIST = ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY', 
 const TRADE_COOLDOWN_MS = 5 * 60 * 1000;
 
 function getEngine(): EngineState {
-  cleanupOldEngine();
+  cleanupOldEngines();
 
   if (!(globalThis as any)[GLOBAL_KEY]) {
     (globalThis as any)[GLOBAL_KEY] = {
@@ -131,6 +134,14 @@ function getMarketStatus(): MarketStatus {
   return 'CLOSED';
 }
 
+/** Get today's date string in YYYY-MM-DD format (IST) */
+function getTodayIST(): string {
+  const now = new Date();
+  const istOffset = 5.5 * 60 * 60 * 1000;
+  const ist = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
+  return ist.toISOString().slice(0, 10);
+}
+
 // ============================================================
 // Helper functions
 // ============================================================
@@ -166,7 +177,6 @@ async function ensureStockInitialized(symbol: string): Promise<StockState | null
       addLog('WARN', `❌ Could not register ${symbol}. It may not exist on NSE.`);
       return null;
     }
-    // After registration, the symbol is in NSE_SYMBOLS
     addLog('INFO', `✅ Registered ${symbol} as ${(NSE_SYMBOLS as Record<string, { yahoo: string; name: string; basePrice: number; sector: string }>)[symbol]?.name ?? symbol} (${symbol}.NS)`);
   }
 
@@ -203,6 +213,10 @@ async function ensureStockInitialized(symbol: string): Promise<StockState | null
     }
 
     const indicators = calculateAllIndicators(candles);
+
+    // Calculate opening range from today's candles
+    const openingRange = calculateOpeningRange(candles);
+
     const state: StockState = {
       symbol,
       candles,
@@ -210,10 +224,12 @@ async function ensureStockInitialized(symbol: string): Promise<StockState | null
       currentPrice: candles[candles.length - 1].close,
       lastSignal: null,
       lastSignalTimestamp: 0,
+      openingRange,
+      tradingDate: getTodayIST(),
     };
 
     engine.stocks.set(symbol, state);
-    addLog('INFO', `🎯 ${getSymbolName(symbol)} (${symbol}) is now ready for signal scanning`);
+    addLog('INFO', `🎯 ${getSymbolName(symbol)} (${symbol}) is now ready for regime-filtered scanning`);
     return state;
   } finally {
     engine.initializing.delete(symbol);
@@ -246,7 +262,7 @@ async function initializeAllStocksAsync() {
   }
 
   await refreshQuotes();
-  addLog('INFO', `🤖 Initialization complete! ${succeeded}/${symbolsToInit.length} stocks ready for scanning.`);
+  addLog('INFO', `🤖 Initialization complete! ${succeeded}/${symbolsToInit.length} stocks ready for regime-filtered scanning.`);
 }
 
 function initializeStocks() {
@@ -269,13 +285,16 @@ function initializeStocks() {
     for (const symbol of engine.config.watchlist) {
       if (!engine.stocks.has(symbol)) {
         const candles = generateHistoricalCandles(symbol, 60);
+        const indicators = calculateAllIndicators(candles);
         engine.stocks.set(symbol, {
           symbol,
           candles,
-          indicators: calculateAllIndicators(candles),
+          indicators,
           currentPrice: candles[candles.length - 1].close,
           lastSignal: null,
           lastSignalTimestamp: 0,
+          openingRange: null,
+          tradingDate: getTodayIST(),
         });
         addLog('WARN', `Initialized ${symbol} with fallback data`);
       }
@@ -337,6 +356,33 @@ function runPriceTick() {
 }
 
 // ============================================================
+// Update opening range for a stock (called each scan cycle)
+// ============================================================
+
+function updateOpeningRange(state: StockState) {
+  const today = getTodayIST();
+
+  // Reset opening range if it's a new day
+  if (state.tradingDate !== today) {
+    state.openingRange = null;
+    state.tradingDate = today;
+  }
+
+  // Calculate/update opening range from candles
+  const newRange = calculateOpeningRange(state.candles);
+  if (newRange) {
+    if (!state.openingRange || !state.openingRange.ready) {
+      // First time getting opening range
+      state.openingRange = newRange;
+      if (newRange.ready) {
+        addLog('INFO', `📏 ${state.symbol} Opening Range: ₹${newRange.low.toFixed(2)} - ₹${newRange.high.toFixed(2)} (range: ₹${newRange.range.toFixed(2)})`);
+      }
+    }
+    // Keep the opening range — it doesn't change once established
+  }
+}
+
+// ============================================================
 // Scan cycle (runs every 15s)
 // ============================================================
 
@@ -345,8 +391,10 @@ async function runScanCycleAsync() {
   if (!engine.isRunning) return;
 
   const marketStatus = getMarketStatus();
+  const session = getMarketSession();
+
   if (engine.lastScanTime === 0 || Date.now() - engine.lastScanTime > 60000) {
-    addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}]...`);
+    addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}, Session: ${session}]...`);
   }
 
   if (engine.riskManager.isSquareOffTime()) {
@@ -357,6 +405,14 @@ async function runScanCycleAsync() {
   if (engine.riskManager.isDailyLossExceeded()) {
     addLog('WARN', '🛑 Daily loss limit exceeded! No new trades.');
     return;
+  }
+
+  // Check lunch session — close positions if needed and block new trades
+  if (session === 'LUNCH') {
+    // Log once per scan cycle during lunch
+    if (engine.lastScanTime === 0 || Date.now() - engine.lastScanTime > 60000) {
+      addLog('INFO', `🍽️ Lunch session (12:00-13:30 IST) — no new trades. Monitoring existing positions.`);
+    }
   }
 
   // First: ensure all watchlist stocks are initialized
@@ -431,7 +487,11 @@ async function runScanCycleAsync() {
         continue;
       }
 
-      // Run strategy — ALWAYS generates a signal if conditions are met
+      // Update opening range
+      updateOpeningRange(state);
+
+      // Run strategy with REGIME FILTER
+      // Pipeline: Indicators → Regime Filter → Signal → Trade
       const result = runDetailedStrategy(
         symbol,
         state.currentPrice,
@@ -439,7 +499,8 @@ async function runScanCycleAsync() {
         state.candles,
         engine.config.targetRatio,
         state.lastSignal?.signalType || null,
-        0  // Pass 0 for lastSignalTimestamp — NO cooldown on signal display
+        0,  // No cooldown on signal display
+        state.openingRange  // Pass opening range for ORB logic
       );
 
       // ===== CHECK EXIT CONDITIONS FOR ACTIVE TRADES =====
@@ -485,12 +546,25 @@ async function runScanCycleAsync() {
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
         newSignalCount++;
 
-        // Only execute TRADE if shouldOpenTrade is true
-        if (result.signal.shouldOpenTrade && !activeTradeForSymbol) {
+        // Only execute TRADE if:
+        // 1. shouldOpenTrade is true (4/6+ conditions met)
+        // 2. Signal is NOT NEUTRAL (regime filter approved)
+        // 3. Session allows trading (not lunch, not opening range)
+        // 4. No existing trade for this stock
+        const signalType = result.signal.signalType;
+        const isTradeableSignal = signalType === 'BUY' || signalType === 'SELL';
+        const sessionOk = isSessionTradable();
+
+        if (result.signal.shouldOpenTrade && isTradeableSignal && sessionOk && !activeTradeForSymbol) {
           const tradeExecuted = tryExecuteTrade(result.signal);
           if (tradeExecuted) {
             newTradeCount++;
             engine.lastTradeTime.set(symbol, Date.now());
+          }
+        } else if (result.signal.shouldOpenTrade && signalType === 'NEUTRAL') {
+          // NEUTRAL signal with shouldOpenTrade — regime blocked the trade
+          if (newTradeCount === 0) {
+            // Only log if no trades were executed (to reduce noise)
           }
         }
       }
@@ -528,22 +602,20 @@ async function runScanCycleAsync() {
 
   // Summary log
   if (newSignalCount > 0 || newTradeCount > 0 || exitSignalCount > 0) {
-    addLog('INFO', `📊 Scan: ${newSignalCount} signal(s), ${newTradeCount} trade(s), ${exitSignalCount} exit alert(s)`);
+    const neutralCount = engine.recentSignals.filter(s => s.signalType === 'NEUTRAL').length;
+    addLog('INFO', `📊 Scan: ${newSignalCount} signal(s), ${newTradeCount} trade(s), ${exitSignalCount} exit(s), ${neutralCount} blocked by regime`);
   }
 
-  // Log near-signals periodically
+  // Log regime-filtered stocks periodically
   const lastNearLogTime = (globalThis as any)['__LAST_NEAR_LOG__'] || 0;
   if (Date.now() - lastNearLogTime > 55000) {
-    const noSignal = scanResults.filter(r => !r.signal);
-    if (noSignal.length > 0 && noSignal.length < scanResults.length) {
-      const nearBuy = noSignal.filter(r => r.buyConditions.length >= 2);
-      const nearSell = noSignal.filter(r => r.sellConditions.length >= 2);
-      if (nearBuy.length > 0 || nearSell.length > 0) {
-        const nearBuyNames = nearBuy.map(r => `${r.symbol}(${r.buyConditions.length}/6)`).join(', ');
-        const nearSellNames = nearSell.map(r => `${r.symbol}(${r.sellConditions.length}/6)`).join(', ');
-        if (nearBuyNames) addLog('INFO', `📈 Near BUY: ${nearBuyNames}`);
-        if (nearSellNames) addLog('INFO', `📉 Near SELL: ${nearSellNames}`);
-      }
+    const neutralResults = scanResults.filter(r => r.signal?.signalType === 'NEUTRAL');
+    if (neutralResults.length > 0) {
+      const blocked = neutralResults.slice(0, 5).map(r => {
+        const blockedFilter = r.regimeInfo?.filters.find(f => !f.passed);
+        return `${r.symbol}(${blockedFilter?.filter || '?'})`;
+      }).join(', ');
+      addLog('INFO', `⛔ Regime blocked: ${blocked}`);
     }
     (globalThis as any)['__LAST_NEAR_LOG__'] = Date.now();
   }
@@ -563,6 +635,18 @@ function tryExecuteTrade(signal: Signal): boolean {
   const engine = getEngine();
 
   if (!signal.shouldOpenTrade) {
+    return false;
+  }
+
+  // Block NEUTRAL signals from becoming trades
+  if (signal.signalType === 'NEUTRAL') {
+    addLog('INFO', `⛔ Trade blocked for ${signal.stock} — regime is NEUTRAL`);
+    return false;
+  }
+
+  // Block trades during non-tradable sessions
+  if (!isSessionTradable()) {
+    addLog('INFO', `⛔ Trade blocked for ${signal.stock} — session not tradable (${getMarketSession()})`);
     return false;
   }
 
@@ -590,8 +674,10 @@ function tryExecuteTrade(signal: Signal): boolean {
 
   // Close opposite trades
   for (const trade of engine.activeTrades) {
-    if (isOppositeSignal(trade.signalType, signal.signalType)) {
-      closeTrade(trade, trade.entryPrice, 'OPPOSITE_SIGNAL');
+    if (trade.signalType !== signal.signalType && (signal.signalType === 'BUY' || signal.signalType === 'SELL')) {
+      if (isOppositeSignal(trade.signalType, signal.signalType as 'BUY' | 'SELL')) {
+        closeTrade(trade, trade.entryPrice, 'OPPOSITE_SIGNAL');
+      }
     }
   }
 
@@ -603,12 +689,14 @@ function tryExecuteTrade(signal: Signal): boolean {
 
   const trade: Trade = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    stock: signal.stock, signalType: signal.signalType,
+    stock: signal.stock, signalType: signal.signalType as 'BUY' | 'SELL',
     entryPrice: signal.entryPrice, stopLoss: signal.stopLoss, target: signal.target,
     quantity, status: 'OPEN', entryTime: Date.now(),
   };
   engine.activeTrades.push(trade);
-  addLog('TRADE', `📈 OPENED ${trade.signalType} [${signal.signalStrength}] ${trade.quantity} ${trade.stock} @ ₹${trade.entryPrice} | SL: ₹${trade.stopLoss} | TGT: ₹${trade.target}`);
+
+  const regimeLabel = signal.regimeInfo?.regime || '?';
+  addLog('TRADE', `📈 OPENED ${trade.signalType} [${signal.signalStrength}] ${trade.quantity} ${trade.stock} @ ₹${trade.entryPrice} | SL: ₹${trade.stopLoss} | TGT: ₹${trade.target} | Regime: ${regimeLabel}`);
   return true;
 }
 
@@ -639,8 +727,7 @@ function closeTrade(trade: Trade, exitPrice: number, reason: string) {
   // Reset trade cooldown so this stock can open a new trade sooner
   engine.lastTradeTime.delete(trade.stock);
 
-  // Clean up stale exit signals for this trade's stock
-  // Only remove exit signals that belong to THIS trade (not other trades for same stock)
+  // Clean up stale exit signals for this trade
   engine.recentExitSignals = engine.recentExitSignals.filter(
     es => es.tradeId !== trade.id
   );
@@ -670,7 +757,7 @@ export function startBot(): boolean {
   engine.scanTimer = setInterval(runScanCycle, 15000);
   runPriceTick();
   setTimeout(runScanCycle, 5000);
-  addLog('INFO', '🤖 Bot started! Fetching live NSE data from Yahoo Finance...');
+  addLog('INFO', '🤖 Bot started with Regime Filter! Pipeline: Indicators → Regime → Signal → Trade');
   return true;
 }
 
@@ -707,11 +794,13 @@ export function getBotState() {
         price: s.currentPrice,
         indicators: s.indicators,
         recentCloses: s.candles.slice(-20).map(c => c.close),
-        signalType: lastSignal?.signalType as ('BUY' | 'SELL' | undefined),
+        signalType: lastSignal?.signalType as ('BUY' | 'SELL' | 'NEUTRAL' | undefined),
         signalStrength: lastSignal?.signalStrength as (import('./types').SignalStrength | undefined),
         shouldOpenTrade: lastSignal?.shouldOpenTrade,
         exitSignal,
         activeTrade,
+        regimeInfo: lastSignal?.regimeInfo || null,
+        openingRange: s.openingRange,
       };
     });
 
@@ -779,7 +868,7 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
 
         Promise.allSettled(addedSymbols.map(symbol => ensureStockInitialized(symbol)))
           .then(() => {
-            addLog('INFO', `✅ New stocks initialized — signals will appear in next scan cycle`);
+            addLog('INFO', `✅ New stocks initialized — regime-filtered signals will appear in next scan cycle`);
             // Force an immediate scan cycle
             setTimeout(runScanCycle, 2000);
           })
@@ -871,5 +960,5 @@ export function resetEngine() {
     watchlist: [...DEFAULT_WATCHLIST],
   };
   engine.riskManager = new RiskManager(engine.config);
-  addLog('INFO', '🔄 Engine reset complete. Ready for fresh start.');
+  addLog('INFO', '🔄 Engine reset complete. Ready for fresh start with regime filter.');
 }

@@ -4,7 +4,7 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target, LogOut, AlertTriangle, ShieldAlert } from 'lucide-react';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target, LogOut, AlertTriangle, ShieldAlert, Activity } from 'lucide-react';
 import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
 
 const NSE_NAMES: Record<string, string> = {
@@ -107,6 +107,15 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const signalType = stock.signalType || signal?.signalType;
   const shouldOpenTrade = stock.shouldOpenTrade ?? signal?.shouldOpenTrade;
 
+  // Regime info from stock or signal
+  const regimeInfo = stock.regimeInfo ?? signal?.regimeInfo ?? null;
+  const openingRange = stock.openingRange ?? regimeInfo?.openingRange ?? null;
+
+  // Blocking filter: first filter that didn't pass when regime is NEUTRAL
+  const blockingFilter = regimeInfo && regimeInfo.regime === 'NEUTRAL'
+    ? regimeInfo.filters.find(f => !f.passed) ?? null
+    : null;
+
   // Check if there's an active trade for this stock
   const hasActiveTrade = activeTrades.some(t => t.stock === stock.symbol);
 
@@ -122,6 +131,22 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const recentCloses = stock.recentCloses;
   const maxConditions = Math.max(buyConditionsMet, sellConditionsMet);
 
+  // Regime badge styling
+  const regimeBadgeStyle = regimeInfo
+    ? regimeInfo.regime === 'TRENDING_UP'
+      ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
+      : regimeInfo.regime === 'TRENDING_DOWN'
+        ? 'bg-red-500/15 text-red-600 border-red-500/30'
+        : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+    : '';
+
+  // Session badge
+  const sessionLabel = regimeInfo?.session === 'LUNCH'
+    ? '🍽️ LUNCH'
+    : regimeInfo?.session === 'OPENING_RANGE'
+      ? '⏳ ORB'
+      : null;
+
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
       exitSignal?.urgency === 'IMMEDIATE'
@@ -131,11 +156,15 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
           : hasActiveTrade
             ? signalType === 'BUY'
               ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
-              : 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
+              : signalType === 'SELL'
+                ? 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
+                : 'border-amber-500/30 bg-amber-500/5 ring-1 ring-amber-500/20'
             : signalType
               ? signalType === 'BUY'
                 ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
-                : 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
+                : signalType === 'SELL'
+                  ? 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
+                  : 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
               : maxConditions >= 3
                 ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
                 : 'border-border/50 bg-card hover:border-border'
@@ -147,12 +176,31 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             <span className="font-semibold text-sm">{stock.symbol}</span>
             {signalType && (
               <Badge
-                variant={signalType === 'BUY' ? 'default' : 'destructive'}
+                variant={signalType === 'BUY' ? 'default' : signalType === 'SELL' ? 'destructive' : 'outline'}
                 className={`text-[10px] px-1.5 py-0 h-4 ${
-                  signalType === 'BUY' ? 'bg-emerald-600' : 'bg-red-600'
+                  signalType === 'BUY' ? 'bg-emerald-600' : signalType === 'SELL' ? 'bg-red-600' : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
                 }`}
               >
                 {signalType}
+              </Badge>
+            )}
+            {/* Regime State badge */}
+            {regimeInfo && (
+              <Badge
+                variant="outline"
+                className={`text-[9px] px-1.5 py-0 h-4 ${regimeBadgeStyle}`}
+              >
+                <Activity className="h-2.5 w-2.5 mr-0.5" />
+                {regimeInfo.regime.replace('_', ' ')}
+              </Badge>
+            )}
+            {/* Session badge */}
+            {sessionLabel && (
+              <Badge
+                variant="outline"
+                className="text-[9px] px-1.5 py-0 h-4 bg-muted/50 text-muted-foreground border-border/50"
+              >
+                {sessionLabel}
               </Badge>
             )}
             {/* TRADE or WATCH badge */}
@@ -240,6 +288,13 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             </div>
           )}
 
+          {/* Blocking filter info */}
+          {blockingFilter && (
+            <div className="text-[10px] text-red-500/80 font-medium">
+              ⛔ {blockingFilter.filter} blocked
+            </div>
+          )}
+
           {/* Key Indicators */}
           <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
             <div className="flex justify-between">
@@ -264,7 +319,26 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                 {stock.indicators.plusDI.toFixed(0)}/{stock.indicators.minusDI.toFixed(0)}
               </span>
             </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">ATR</span>
+              <span className="font-mono font-medium text-muted-foreground">
+                {stock.indicators.atr.toFixed(2)}
+              </span>
+            </div>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">VWAP</span>
+              <span className="font-mono font-medium">
+                ₹{stock.indicators.vwap.toFixed(1)}
+              </span>
+            </div>
           </div>
+
+          {/* Opening Range */}
+          {openingRange && openingRange.ready && (
+            <div className="text-[10px] text-muted-foreground font-mono">
+              ORB: ₹{openingRange.low.toFixed(1)}–₹{openingRange.high.toFixed(1)}
+            </div>
+          )}
 
           {/* Volume Bar */}
           <div className="pt-1 border-t border-border/30">
@@ -339,13 +413,23 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
 export function MarketScanner() {
   const { stockQuotes, isRunning, quotes, scanResults } = useTradingStore();
 
-  // Sort stocks: active trades first, then signals, then near-signals
+  // Sort stocks: BUY/SELL signals first, then NEUTRAL, then near-signals, then rest
   const sortedStocks = [...stockQuotes].sort((a, b) => {
     const aScan = scanResults.find(r => r.symbol === a.symbol);
     const bScan = scanResults.find(r => r.symbol === b.symbol);
-    const aSignal = a.signalType ? 2 : (aScan && Math.max(aScan.buyConditions.length, aScan.sellConditions.length) >= 3 ? 1 : 0);
-    const bSignal = b.signalType ? 2 : (bScan && Math.max(bScan.buyConditions.length, bScan.sellConditions.length) >= 3 ? 1 : 0);
-    if (aSignal !== bSignal) return bSignal - aSignal;
+
+    // Priority: BUY/SELL signal = 3, NEUTRAL signal = 2, near-signal = 1, rest = 0
+    const getSignalPriority = (s: StockQuoteWithIndicators) => {
+      if (s.signalType === 'BUY' || s.signalType === 'SELL') return 3;
+      if (s.signalType === 'NEUTRAL') return 2;
+      const scan = scanResults.find(r => r.symbol === s.symbol);
+      if (scan && Math.max(scan.buyConditions.length, scan.sellConditions.length) >= 3) return 1;
+      return 0;
+    };
+
+    const aPriority = getSignalPriority(a);
+    const bPriority = getSignalPriority(b);
+    if (aPriority !== bPriority) return bPriority - aPriority;
     const aMax = aScan ? Math.max(aScan.buyConditions.length, aScan.sellConditions.length) : 0;
     const bMax = bScan ? Math.max(bScan.buyConditions.length, bScan.sellConditions.length) : 0;
     return bMax - aMax;

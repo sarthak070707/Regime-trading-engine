@@ -101,6 +101,59 @@ export function calculateAvgVolume(volumes: number[], period: number = 20): numb
   return slice.reduce((sum, v) => sum + v, 0) / slice.length;
 }
 
+// ============================================================
+// ATR (Average True Range) — measures volatility
+// ============================================================
+export function calculateATR(candles: Candle[], period: number = 14): number {
+  if (candles.length < 2) return 0;
+
+  const trueRanges: number[] = [];
+  for (let i = 1; i < candles.length; i++) {
+    const tr = Math.max(
+      candles[i].high - candles[i].low,
+      Math.abs(candles[i].high - candles[i - 1].close),
+      Math.abs(candles[i].low - candles[i - 1].close)
+    );
+    trueRanges.push(tr);
+  }
+
+  if (trueRanges.length < period) {
+    // Not enough data, return simple average
+    return trueRanges.length > 0
+      ? trueRanges.reduce((s, v) => s + v, 0) / trueRanges.length
+      : 0;
+  }
+
+  // Wilder's smoothing (same as ADX)
+  let atr = trueRanges.slice(0, period).reduce((s, v) => s + v, 0) / period;
+  for (let i = period; i < trueRanges.length; i++) {
+    atr = (atr * (period - 1) + trueRanges[i]) / period;
+  }
+
+  return atr;
+}
+
+// ============================================================
+// VWAP (Volume Weighted Average Price) — intraday benchmark
+// ============================================================
+export function calculateVWAP(candles: Candle[]): number {
+  if (candles.length === 0) return 0;
+
+  // For intraday: use today's candles only
+  // Typical price = (high + low + close) / 3
+  let cumulativeTPV = 0; // typical price * volume
+  let cumulativeVol = 0;
+
+  for (const candle of candles) {
+    const typicalPrice = (candle.high + candle.low + candle.close) / 3;
+    cumulativeTPV += typicalPrice * candle.volume;
+    cumulativeVol += candle.volume;
+  }
+
+  if (cumulativeVol === 0) return candles[candles.length - 1].close;
+  return cumulativeTPV / cumulativeVol;
+}
+
 export function calculateAllIndicators(candles: Candle[]): Indicators | null {
   if (candles.length < 25) return null;
 
@@ -114,6 +167,8 @@ export function calculateAllIndicators(candles: Candle[]): Indicators | null {
   const currentVolume = volumes[volumes.length - 1];
   const avgVolume = calculateAvgVolume(volumes);
   const volumeSpike = currentVolume > avgVolume * 1.1;
+  const atr = calculateATR(candles);
+  const vwap = calculateVWAP(candles);
 
   return {
     rsi: Math.round(rsi * 100) / 100,
@@ -125,5 +180,7 @@ export function calculateAllIndicators(candles: Candle[]): Indicators | null {
     volumeSpike,
     currentVolume,
     avgVolume: Math.round(avgVolume),
+    atr: Math.round(atr * 100) / 100,
+    vwap: Math.round(vwap * 100) / 100,
   };
 }

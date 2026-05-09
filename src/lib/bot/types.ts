@@ -19,16 +19,76 @@ export interface Indicators {
   volumeSpike: boolean;
   currentVolume: number;
   avgVolume: number;
+  /** Average True Range (14-period) */
+  atr: number;
+  /** VWAP (Volume Weighted Average Price) */
+  vwap: number;
 }
 
 export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 
 export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
 
+// ============================================================
+// REGIME FILTER TYPES
+// ============================================================
+
+/** The overall market regime for a stock */
+export type RegimeState = 'TRENDING_UP' | 'TRENDING_DOWN' | 'NEUTRAL';
+
+/** Result of a single regime filter check */
+export interface RegimeFilterResult {
+  passed: boolean;
+  reason: string;
+  /** Filter name for debug display */
+  filter: string;
+  /** Numeric value for debug display */
+  value?: number;
+  /** Threshold used */
+  threshold?: number;
+}
+
+/** Complete regime evaluation for a stock */
+export interface RegimeInfo {
+  /** Overall regime state */
+  regime: RegimeState;
+  /** Whether the regime allows trading */
+  canTrade: boolean;
+  /** Individual filter results for debug */
+  filters: RegimeFilterResult[];
+  /** Opening range for the day */
+  openingRange: {
+    high: number;
+    low: number;
+    range: number;
+    ready: boolean;  // true after 9:30 IST
+  } | null;
+  /** Current market session */
+  session: MarketSession;
+  /** Human-readable summary */
+  summary: string;
+}
+
+/** Market session within the day */
+export type MarketSession =
+  | 'PRE_MARKET'      // Before 9:15
+  | 'OPENING_RANGE'   // 9:15 - 9:30 (building opening range)
+  | 'MORNING'         // 9:30 - 12:00 (prime trading)
+  | 'LUNCH'           // 12:00 - 13:30 (no-trade zone)
+  | 'AFTERNOON'       // 13:30 - 14:45 (second session)
+  | 'CLOSING'         // 14:45 - 15:15 (square-off)
+  | 'CLOSED';         // After 15:15
+
+// ============================================================
+// SIGNAL TYPES (now includes NEUTRAL)
+// ============================================================
+
+export type SignalType = 'BUY' | 'SELL' | 'NEUTRAL';
+
 export interface Signal {
   id: string;
   stock: string;
-  signalType: 'BUY' | 'SELL';
+  signalType: SignalType;
   entryPrice: number;
   stopLoss: number;
   target: number;
@@ -40,6 +100,8 @@ export interface Signal {
   conditionsFailed?: string[];
   /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
   shouldOpenTrade?: boolean;
+  /** Regime info at time of signal */
+  regimeInfo?: RegimeInfo | null;
 }
 
 export type ExitReason = 
@@ -58,7 +120,9 @@ export type ExitReason =
   | 'ENGINE_RESET'
   | 'TAKE_PROFIT_HALF'
   | 'ADX_WEAKENING'
-  | 'VOLUME_DRYING';
+  | 'VOLUME_DRYING'
+  | 'LUNCH_SESSION'
+  | 'REGIME_CHANGE';
 
 export interface ExitSignal {
   id: string;
@@ -91,6 +155,8 @@ export interface ScanResult {
   buyConditions: string[];
   sellConditions: string[];
   reason: string;
+  /** Regime info for this stock */
+  regimeInfo?: RegimeInfo | null;
 }
 
 export interface Trade {
@@ -157,7 +223,11 @@ export interface StockState {
   indicators: Indicators | null;
   currentPrice: number;
   lastSignal: Signal | null;
-  lastSignalTimestamp: number; // timestamp when last signal was generated (for cooldown)
+  lastSignalTimestamp: number;
+  /** Opening range for the current day (set after 9:30 IST) */
+  openingRange: { high: number; low: number; range: number; ready: boolean } | null;
+  /** Today's date string (YYYY-MM-DD) for opening range reset */
+  tradingDate: string;
 }
 
 export interface BotStateResponse {

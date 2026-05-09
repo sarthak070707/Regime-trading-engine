@@ -99,6 +99,8 @@ function ExitAlertBanner({ exitSignal, onClose }: { exitSignal: ExitSignal; onCl
     ADX_WEAKENING: 'Trend Weakening',
     VOLUME_DRYING: 'Volume Declining',
     MARKET_CLOSE: 'Market Closing Soon',
+    LUNCH_SESSION: 'Lunch Session',
+    REGIME_CHANGE: 'Regime Changed',
   };
 
   return (

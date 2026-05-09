@@ -1,11 +1,16 @@
-import type { Indicators, Signal, SignalStrength, ScanResult, ExitSignal, ExitReason, Trade, Candle } from './types';
+import type { Indicators, Signal, SignalStrength, ScanResult, ExitSignal, ExitReason, Trade, Candle, RegimeInfo, SignalType } from './types';
+import { evaluateRegime, isSessionTradable, getMarketSession, type OpeningRange } from './regimeFilter';
 
 // ============================================================
 // Signal Generation Strategy
 // ============================================================
-// Design principle: ALWAYS show a signal for every stock.
-// The signal represents the current directional bias.
-// Trade execution is separate from signal display.
+// NEW Pipeline: Indicators → Regime Filter → Signal → Trade
+//
+// Design principles:
+// - Regime filter is the GATEKEEPER — no trade without regime approval
+// - Signals can be BUY, SELL, or NEUTRAL (no forced direction)
+// - Trade execution requires BOTH signal + regime approval
+// - Each stock always shows its current state (including why NOT to trade)
 // ============================================================
 
 // Minimum conditions to show a signal (for visibility) — 3/6 is enough to indicate a direction
@@ -17,9 +22,9 @@ const MIN_CONDITIONS_FOR_TRADE = 4;
 // Minimum CORE conditions (non-volume) for trade execution
 const MIN_CORE_CONDITIONS_FOR_TRADE = 3;
 
-// ADX threshold — 12 for signal display, 15 for trade execution
+// ADX threshold — 12 for signal display, 20 for trade execution (handled by regime filter now)
 const ADX_THRESHOLD_SIGNAL = 12;
-const ADX_THRESHOLD_TRADE = 15;
+const ADX_THRESHOLD_TRADE = 20; // Raised to match regime filter
 
 // RSI thresholds for signal display (wider)
 const RSI_BUY_SIGNAL = 45;
@@ -107,10 +112,11 @@ export function checkSellConditions(
  * Calculate signal strength based on conditions met and RSI range.
  */
 function calculateSignalStrength(
-  signalType: 'BUY' | 'SELL',
+  signalType: SignalType,
   conditionsMet: number,
   rsi: number
 ): SignalStrength {
+  if (signalType === 'NEUTRAL') return 'WEAK';
   if (signalType === 'BUY') {
     if (conditionsMet === 6 && rsi >= 55 && rsi <= 75) return 'STRONG';
     if (conditionsMet >= 5) return 'MODERATE';
@@ -123,22 +129,29 @@ function calculateSignalStrength(
 }
 
 function calculateLevels(
-  signalType: 'BUY' | 'SELL',
+  signalType: SignalType,
   price: number,
   prevCandle: Candle | null,
+  atr: number,
   targetRatio: number = 2
 ): { stopLoss: number; target: number } {
+  if (signalType === 'NEUTRAL') {
+    return { stopLoss: price, target: price };
+  }
+
   if (signalType === 'BUY') {
+    // Use ATR-based stop loss: Entry - (1.5 * ATR) or previous candle low
+    const atrSL = price - 1.5 * atr;
     const candleSL = prevCandle ? prevCandle.low : price * 0.99;
-    const percentSL = price * 0.99;
-    const stopLoss = Math.min(candleSL, percentSL);
+    const stopLoss = Math.min(atrSL, candleSL);
     const risk = price - stopLoss;
     const target = price + (risk * targetRatio);
     return { stopLoss: Math.round(stopLoss * 100) / 100, target: Math.round(target * 100) / 100 };
   } else {
+    // SELL
+    const atrSL = price + 1.5 * atr;
     const candleSL = prevCandle ? prevCandle.high : price * 1.01;
-    const percentSL = price * 1.01;
-    const stopLoss = Math.max(candleSL, percentSL);
+    const stopLoss = Math.max(atrSL, candleSL);
     const risk = stopLoss - price;
     const target = price - (risk * targetRatio);
     return { stopLoss: Math.round(stopLoss * 100) / 100, target: Math.round(target * 100) / 100 };
@@ -151,20 +164,20 @@ export function runStrategy(
   indicators: Indicators,
   candles: Candle[],
   targetRatio: number = 2,
-  lastSignalType: 'BUY' | 'SELL' | null = null
+  lastSignalType: SignalType | null = null
 ): { signal: Signal | null; reason: string } {
-  const result = runDetailedStrategy(stock, price, indicators, candles, targetRatio, lastSignalType);
+  const result = runDetailedStrategy(stock, price, indicators, candles, targetRatio, lastSignalType, 0, null);
   return { signal: result.signal, reason: result.reason };
 }
 
 /**
- * Detailed strategy that ALWAYS generates a signal for visibility.
- * 
+ * NEW Pipeline: Indicators → Regime Filter → Signal → Trade
+ *
  * Key design:
- * - SIGNAL DISPLAY: If 3/6 conditions are met, show a signal (even if weak)
- * - TRADE EXECUTION: Only marked with shouldOpenTrade=true if 4/6+ conditions met
- * - NO COOLDOWN on signal display — cooldown is handled by the engine for trade execution only
- * - Each stock always shows its current directional bias
+ * 1. First check BUY/SELL conditions
+ * 2. Then run REGIME FILTER for the intended direction
+ * 3. If regime blocks: show NEUTRAL with explanation
+ * 4. If regime passes: show BUY/SELL with shouldOpenTrade
  */
 export function runDetailedStrategy(
   stock: string,
@@ -172,54 +185,85 @@ export function runDetailedStrategy(
   indicators: Indicators,
   candles: Candle[],
   targetRatio: number = 2,
-  lastSignalType: 'BUY' | 'SELL' | null = null,
-  lastSignalTimestamp: number = 0
+  lastSignalType: SignalType | null = null,
+  lastSignalTimestamp: number = 0,
+  openingRange: OpeningRange | null = null
 ): ScanResult {
   const prevCandle = candles.length >= 2 ? candles[candles.length - 2] : null;
 
-  // Check buy conditions in both modes
+  // Step 1: Check buy/sell conditions
   const buySignalResult = checkBuyConditions(price, indicators, 'signal');
   const buyTradeResult = checkBuyConditions(price, indicators, 'trade');
-
-  // Check sell conditions in both modes
   const sellSignalResult = checkSellConditions(price, indicators, 'signal');
   const sellTradeResult = checkSellConditions(price, indicators, 'trade');
 
   const buyConditionsMet = buySignalResult.conditionsMet;
   const sellConditionsMet = sellSignalResult.conditionsMet;
 
-  // Determine the dominant direction
-  // If BUY conditions >= SELL conditions, show BUY; otherwise SELL
-  const dominantDirection = buyConditionsMet >= sellConditionsMet ? 'BUY' : 'SELL';
-  const dominantConditionsMet = dominantDirection === 'BUY' ? buyConditionsMet : sellConditionsMet;
+  // Step 2: Determine INTENDED direction (what the indicators say)
+  let intendedDirection: 'BUY' | 'SELL' | null = null;
+  let dominantConditionsMet = 0;
 
-  // Only show a signal if at least MIN_CONDITIONS_FOR_SIGNAL conditions are met
-  if (dominantConditionsMet < MIN_CONDITIONS_FOR_SIGNAL) {
-    // Not enough conditions for even a weak signal
+  if (buyConditionsMet >= MIN_CONDITIONS_FOR_SIGNAL && buyConditionsMet >= sellConditionsMet) {
+    intendedDirection = 'BUY';
+    dominantConditionsMet = buyConditionsMet;
+  } else if (sellConditionsMet >= MIN_CONDITIONS_FOR_SIGNAL) {
+    intendedDirection = 'SELL';
+    dominantConditionsMet = sellConditionsMet;
+  }
+
+  // No direction at all — pure NEUTRAL
+  if (!intendedDirection) {
+    const regimeInfo = indicators.atr > 0
+      ? evaluateRegime(indicators, candles, price, 'BUY', openingRange)
+      : null;
+
     return {
       symbol: stock,
       signal: null,
       exitSignal: null,
       buyConditions: buySignalResult.reasons,
       sellConditions: sellSignalResult.reasons,
-      reason: `Buy ${buyConditionsMet}/6 | Sell ${sellConditionsMet}/6 — insufficient for signal`,
+      reason: `Buy ${buyConditionsMet}/6 | Sell ${sellConditionsMet}/6 — NEUTRAL (no direction)`,
+      regimeInfo,
     };
   }
 
-  // Generate the signal
-  const isBuy = dominantDirection === 'BUY';
+  // Step 3: Run REGIME FILTER for the intended direction
+  const regimeInfo = evaluateRegime(
+    indicators,
+    candles,
+    price,
+    intendedDirection,
+    openingRange
+  );
+
+  const isBuy = intendedDirection === 'BUY';
   const signalResult = isBuy ? buySignalResult : sellSignalResult;
   const tradeResult = isBuy ? buyTradeResult : sellTradeResult;
-  const { stopLoss, target } = calculateLevels(dominantDirection, price, prevCandle, targetRatio);
-  const signalStrength = calculateSignalStrength(dominantDirection, dominantConditionsMet, indicators.rsi);
 
-  // shouldOpenTrade: only true if trade-mode conditions pass (stricter)
-  const shouldOpenTrade = tradeResult.passed;
+  // Step 4: Determine final signal type based on regime
+  let finalSignalType: SignalType;
+  let shouldOpenTrade: boolean;
+
+  if (regimeInfo.canTrade && regimeInfo.regime !== 'NEUTRAL') {
+    // Regime approves trading in this direction
+    finalSignalType = intendedDirection;
+    shouldOpenTrade = tradeResult.passed;
+  } else {
+    // Regime BLOCKS this direction — show NEUTRAL with explanation
+    finalSignalType = 'NEUTRAL';
+    shouldOpenTrade = false;
+  }
+
+  // Calculate levels
+  const { stopLoss, target } = calculateLevels(finalSignalType, price, prevCandle, indicators.atr, targetRatio);
+  const signalStrength = calculateSignalStrength(finalSignalType, dominantConditionsMet, indicators.rsi);
 
   const signal: Signal = {
     id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
     stock,
-    signalType: dominantDirection,
+    signalType: finalSignalType,
     entryPrice: Math.round(price * 100) / 100,
     stopLoss,
     target,
@@ -230,9 +274,18 @@ export function runDetailedStrategy(
     conditionsPassed: signalResult.reasons,
     conditionsFailed: signalResult.failedReasons,
     shouldOpenTrade,
+    regimeInfo,
   };
 
-  const tradeLabel = shouldOpenTrade ? '📊 TRADE' : '👁️ WATCH';
+  // Build reason string with regime info
+  const regimeLabel = regimeInfo.canTrade
+    ? `✅ ${regimeInfo.regime}`
+    : `⛔ ${regimeInfo.regime}`;
+  const tradeLabel = shouldOpenTrade ? '📊 TRADE' : finalSignalType === 'NEUTRAL' ? '🚫 BLOCKED' : '👁️ WATCH';
+
+  const blockedReason = !regimeInfo.canTrade
+    ? ` | Blocked: ${regimeInfo.filters.find(f => !f.passed)?.filter || regimeInfo.summary}`
+    : '';
 
   return {
     symbol: stock,
@@ -240,7 +293,8 @@ export function runDetailedStrategy(
     exitSignal: null,
     buyConditions: buySignalResult.reasons,
     sellConditions: sellSignalResult.reasons,
-    reason: `${dominantDirection} [${signalStrength}] ${tradeLabel}: ${signalResult.reasons.join(', ')} (${dominantConditionsMet}/6)`,
+    reason: `${finalSignalType} [${signalStrength}] ${tradeLabel}: ${signalResult.reasons.join(', ')} (${dominantConditionsMet}/6) ${regimeLabel}${blockedReason}`,
+    regimeInfo,
   };
 }
 
@@ -276,7 +330,6 @@ export function checkExitConditions(
     : ((entryPrice - currentPrice) / entryPrice) * 100;
 
   const risk = Math.abs(entryPrice - stopLoss);
-  const reward = Math.abs(target - entryPrice);
   const riskMultiple = risk > 0 ? (isBuy ? (currentPrice - entryPrice) / risk : (entryPrice - currentPrice) / risk) : 0;
 
   // Collect all exit reasons with urgency
@@ -292,7 +345,7 @@ export function checkExitConditions(
     });
   }
 
-  // 2. TARGET HIT — IMMEDIATE (or WARNING for partial booking)
+  // 2. TARGET HIT — IMMEDIATE
   const tgtHit = isBuy ? currentPrice >= target : currentPrice <= target;
   if (tgtHit) {
     exitReasons.push({
@@ -314,8 +367,20 @@ export function checkExitConditions(
     }
   }
 
-  // 4. SIGNAL REVERSAL — WARNING/IMMEDIATE
-  // When opposite conditions are strong (4+/6), it's a signal reversal
+  // 4. LUNCH SESSION EXIT — WARNING
+  // Close positions before lunch or don't hold through lunch
+  if (!isSessionTradable()) {
+    const session = getMarketSession();
+    if (session === 'LUNCH') {
+      exitReasons.push({
+        reason: 'LUNCH_SESSION',
+        description: `Lunch session (12:00-13:30 IST) — momentum dies. Consider closing position before lunch.`,
+        urgency: pnl > 0 ? 'WARNING' : 'IMMEDIATE',
+      });
+    }
+  }
+
+  // 5. SIGNAL REVERSAL — WARNING/IMMEDIATE
   const oppositeResult = isBuy
     ? checkSellConditions(currentPrice, indicators, 'trade')
     : checkBuyConditions(currentPrice, indicators, 'trade');
@@ -328,7 +393,7 @@ export function checkExitConditions(
     });
   }
 
-  // 5. RSI EXTREME — WARNING
+  // 6. RSI EXTREME — WARNING
   if (isBuy && indicators.rsi > 75) {
     exitReasons.push({
       reason: 'RSI_OVERBOUGHT',
@@ -344,7 +409,7 @@ export function checkExitConditions(
     });
   }
 
-  // 6. EMA CROSSOVER — WARNING
+  // 7. EMA CROSSOVER — WARNING
   if (isBuy && indicators.ema9 < indicators.ema20) {
     exitReasons.push({
       reason: 'EMA_CROSSOVER',
@@ -360,8 +425,7 @@ export function checkExitConditions(
     });
   }
 
-  // 7. ADX WEAKENING — WATCH
-  // If ADX drops below 15, trend is losing momentum
+  // 8. ADX WEAKENING — WATCH
   if (indicators.adx < 15 && riskMultiple > 0.5) {
     exitReasons.push({
       reason: 'ADX_WEAKENING',
@@ -370,7 +434,7 @@ export function checkExitConditions(
     });
   }
 
-  // 8. VOLUME DRYING UP — WATCH
+  // 9. VOLUME DRYING UP — WATCH
   if (!indicators.volumeSpike && indicators.currentVolume < indicators.avgVolume * 0.6 && riskMultiple > 0.3) {
     exitReasons.push({
       reason: 'VOLUME_DRYING',
@@ -379,7 +443,7 @@ export function checkExitConditions(
     });
   }
 
-  // 9. TAKE PROFIT at 1:1 R:R — WATCH
+  // 10. TAKE PROFIT at 1:1 R:R — WATCH
   if (riskMultiple >= 1.0 && riskMultiple < 1.5 && pnl > 0 && !tgtHit) {
     exitReasons.push({
       reason: 'TAKE_PROFIT_HALF',
@@ -388,13 +452,12 @@ export function checkExitConditions(
     });
   }
 
-  // 10. TIME-BASED EXIT — Intraday square-off warning
-  // Warn 30 min before square-off (14:45 IST), urgent 15 min before (15:00 IST)
+  // 11. TIME-BASED EXIT — Intraday square-off warning
   const now = new Date();
   const istOffset = 5.5 * 60 * 60 * 1000;
   const ist = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
   const istTotalMinutes = ist.getHours() * 60 + ist.getMinutes();
-  const squareOffMinutes = 15 * 60 + 15; // 15:15 IST
+  const squareOffMinutes = 15 * 60 + 15;
   const minutesToSquareOff = squareOffMinutes - istTotalMinutes;
 
   if (minutesToSquareOff <= 30 && minutesToSquareOff > 0) {
@@ -406,11 +469,10 @@ export function checkExitConditions(
     });
   }
 
-  // 11. BREAKEVEN STOP — If in profit, move SL to breakeven (informational)
+  // 12. BREAKEVEN STOP suggestion
   if (pnl > 0 && riskMultiple >= 0.5 && riskMultiple < 1.0) {
-    const breakevenStop = entryPrice;
     const currentSL = trailingStop || stopLoss;
-    const slAtBreakeven = isBuy ? currentSL >= breakevenStop : currentSL <= breakevenStop;
+    const slAtBreakeven = isBuy ? currentSL >= entryPrice : currentSL <= entryPrice;
     if (!slAtBreakeven) {
       exitReasons.push({
         reason: 'TAKE_PROFIT_HALF',
@@ -427,7 +489,6 @@ export function checkExitConditions(
   const urgencyOrder = { IMMEDIATE: 0, WARNING: 1, WATCH: 2 };
   exitReasons.sort((a, b) => urgencyOrder[a.urgency] - urgencyOrder[b.urgency]);
 
-  // Return the most urgent exit signal
   const primary = exitReasons[0];
   const allDescriptions = exitReasons.map(e => e.description).join(' | ');
 

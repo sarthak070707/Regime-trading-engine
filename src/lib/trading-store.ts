@@ -21,9 +21,37 @@ export interface Indicators {
   volumeSpike: boolean;
   currentVolume: number;
   avgVolume: number;
+  atr: number;
+  vwap: number;
 }
 
 export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
+
+export type RegimeState = 'TRENDING_UP' | 'TRENDING_DOWN' | 'NEUTRAL';
+
+export type MarketSession = 'PRE_MARKET' | 'OPENING_RANGE' | 'MORNING' | 'LUNCH' | 'AFTERNOON' | 'CLOSING' | 'CLOSED';
+
+export interface RegimeFilterResult {
+  passed: boolean;
+  reason: string;
+  filter: string;
+  value?: number;
+  threshold?: number;
+}
+
+export interface RegimeInfo {
+  regime: RegimeState;
+  canTrade: boolean;
+  filters: RegimeFilterResult[];
+  openingRange: {
+    high: number;
+    low: number;
+    range: number;
+    ready: boolean;
+  } | null;
+  session: MarketSession;
+  summary: string;
+}
 
 export type ExitReason = 
   | 'STOP_LOSS_HIT'
@@ -41,7 +69,9 @@ export type ExitReason =
   | 'ENGINE_RESET'
   | 'TAKE_PROFIT_HALF'
   | 'ADX_WEAKENING'
-  | 'VOLUME_DRYING';
+  | 'VOLUME_DRYING'
+  | 'LUNCH_SESSION'
+  | 'REGIME_CHANGE';
 
 export interface ExitSignal {
   id: string;
@@ -66,7 +96,7 @@ export interface ExitSignal {
 export interface Signal {
   id: string;
   stock: string;
-  signalType: 'BUY' | 'SELL';
+  signalType: 'BUY' | 'SELL' | 'NEUTRAL';
   entryPrice: number;
   stopLoss: number;
   target: number;
@@ -77,8 +107,8 @@ export interface Signal {
   strength?: SignalStrength;
   conditionsPassed?: string[];
   conditionsFailed?: string[];
-  /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
   shouldOpenTrade?: boolean;
+  regimeInfo?: RegimeInfo | null;
 }
 
 export interface Trade {
@@ -133,14 +163,18 @@ export interface StockQuoteWithIndicators {
   price: number;
   indicators: Indicators | null;
   recentCloses?: number[];
-  signalType?: 'BUY' | 'SELL';
+  signalType?: 'BUY' | 'SELL' | 'NEUTRAL';
   signalStrength?: SignalStrength;
-  /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
   shouldOpenTrade?: boolean;
-  /** Current exit signal for this stock (if any active trade) */
   exitSignal?: ExitSignal | null;
-  /** Active trade for this stock (if any) */
   activeTrade?: Trade | null;
+  regimeInfo?: RegimeInfo | null;
+  openingRange?: {
+    high: number;
+    low: number;
+    range: number;
+    ready: boolean;
+  } | null;
 }
 
 export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
@@ -152,6 +186,7 @@ export interface ScanResult {
   buyConditions: string[];
   sellConditions: string[];
   reason: string;
+  regimeInfo?: RegimeInfo | null;
 }
 
 export interface BotState {

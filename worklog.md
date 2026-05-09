@@ -30,11 +30,11 @@ Task: Answer user questions about the bot and fix exit system weaknesses
 
 Work Log:
 - Read all key files: engine.ts, strategy.ts, risk-manager.ts, market-data.ts, trading-store.ts, active-trades.tsx, market-scanner.tsx, page.tsx
-- Fixed stale exit signals in getBotState() — now only returns exit signals for stocks with active trades (matching tradeId)
-- Fixed recentExitSignals cleanup in closeTrade() — removes exit signals for the specific trade being closed
-- Improved trailing stop from 0.5% to 1% for more breathing room in risk-manager.ts
-- Added time-based exit warning to strategy.ts checkExitConditions() — warns 30 min before square-off, IMMEDIATE 15 min before
-- Added breakeven stop suggestion (exit condition #11) when in profit but SL not at breakeven yet
+- Fixed stale exit signals in getBotState()
+- Fixed recentExitSignals cleanup in closeTrade()
+- Improved trailing stop from 0.5% to 1%
+- Added time-based exit warning to strategy.ts
+- Added breakeven stop suggestion
 - Rewrote active-trades.tsx with comprehensive Exit Strategy Guide
 
 Stage Summary:
@@ -43,4 +43,30 @@ Stage Summary:
 - Trailing stop widened from 0.5% to 1% (less whipsaw)
 - Time-based exit warnings added (30min and 15min before square-off)
 - Exit Strategy Guide always visible on active trades
+
+---
+Task ID: 3
+Agent: main
+Task: Implement Regime Filter System (8 steps from user request)
+
+Work Log:
+- Created /src/lib/bot/regimeFilter.ts with 5 filters + master filter + ORB + session logic
+- Updated /src/lib/bot/types.ts: added RegimeState, RegimeInfo, RegimeFilterResult, MarketSession, SignalType (now includes NEUTRAL), ExitReason (added LUNCH_SESSION, REGIME_CHANGE), StockState (added openingRange, tradingDate)
+- Updated /src/lib/bot/indicators.ts: added calculateATR() and calculateVWAP(), both included in calculateAllIndicators()
+- Updated /src/lib/bot/strategy.ts: complete pipeline rewrite (Indicators → Regime Filter → Signal → Trade), NEUTRAL signal when regime blocks, ATR-based stop loss, regime info in signals, lunch session exit condition
+- Updated /src/lib/bot/engine.ts: V4 engine, opening range tracking, ORB calculation per scan cycle, session-aware trade blocking, NEUTRAL signal handling in tryExecuteTrade(), regime info in getBotState()
+- Updated /src/lib/trading-store.ts: added RegimeInfo, RegimeState, MarketSession types, NEUTRAL signal support, ATR/VWAP in Indicators
+- Updated /src/components/trading/market-scanner.tsx: NEUTRAL badge, regime state badge, blocking filter info, ORB display, ATR/VWAP indicators, session badges
+- Updated /src/components/trading/live-signals.tsx: NEUTRAL signal card, regime badge, blocked filter display, session info, exit reason labels
+- Updated /src/components/trading/active-trades.tsx: LUNCH_SESSION and REGIME_CHANGE exit labels
+- Updated /src/app/page.tsx: v3.0 footer with regime filter info
+
+Stage Summary:
+- 5 Regime Filters: TIME_SESSION, ADX_TREND, ATR_EXPANSION, CANDLE_BODY, VWAP_DISTANCE
+- NEUTRAL signal state (no more forced BUY/SELL)
+- Opening Range Breakout logic (9:15-9:30 range, breakout after 9:30)
+- Market Session Filter (no trading 12:00-13:30 lunch, no trading before 9:30)
+- ATR-based stop loss (1.5x ATR) instead of fixed percentage
+- Regime debug info visible in UI (which filter blocked, current session)
+- Engine upgraded to V4 with automatic V2/V3 cleanup
 - All lint checks pass, dev server running fine

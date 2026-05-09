@@ -35,6 +35,8 @@ const exitReasonLabels: Record<string, string> = {
   OPPOSITE_SIGNAL: 'Opposite Signal',
   MARKET_CLOSE: 'Market Close',
   MANUAL_CLOSE: 'Manual Close',
+  LUNCH_SESSION: 'Lunch Session',
+  REGIME_CHANGE: 'Regime Change',
 };
 
 function RiskRewardBar({ entry, sl, target, isBuy }: { entry: number; sl: number; target: number; isBuy: boolean }) {
@@ -158,6 +160,7 @@ function ExitSignalCard({ exitSignal }: { exitSignal: ExitSignal }) {
 
 function SignalCard({ signal }: { signal: Signal }) {
   const isBuy = signal.signalType === 'BUY';
+  const isNeutral = signal.signalType === 'NEUTRAL';
   const time = new Date(signal.timestamp).toLocaleTimeString('en-IN', {
     hour: '2-digit',
     minute: '2-digit',
@@ -169,21 +172,59 @@ function SignalCard({ signal }: { signal: Signal }) {
   const risk = Math.abs(signal.entryPrice - signal.stopLoss);
   const reward = Math.abs(signal.target - signal.entryPrice);
 
+  // Get regime info for blocked signals
+  const regimeInfo = signal.regimeInfo;
+  const blockedFilter = regimeInfo?.filters.find(f => !f.passed);
+
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
-      isBuy ? 'border-emerald-500/20 bg-emerald-500/5 hover:border-emerald-500/40' : 'border-red-500/20 bg-red-500/5 hover:border-red-500/40'
+      isNeutral
+        ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+        : isBuy
+          ? 'border-emerald-500/20 bg-emerald-500/5 hover:border-emerald-500/40'
+          : 'border-red-500/20 bg-red-500/5 hover:border-red-500/40'
     }`}>
       {/* Header */}
       <div className="flex items-start gap-2 mb-2">
-        <div className={`p-1.5 rounded-md shrink-0 ${isBuy ? 'bg-emerald-100 text-emerald-700' : 'bg-red-100 text-red-700'}`}>
-          {isBuy ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
+        <div className={`p-1.5 rounded-md shrink-0 ${
+          isNeutral
+            ? 'bg-amber-100 text-amber-700'
+            : isBuy
+              ? 'bg-emerald-100 text-emerald-700'
+              : 'bg-red-100 text-red-700'
+        }`}>
+          {isNeutral ? <Eye className="h-4 w-4" /> : isBuy ? <ArrowUpRight className="h-4 w-4" /> : <ArrowDownRight className="h-4 w-4" />}
         </div>
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-sm">{signal.stock}</span>
-            <Badge variant={isBuy ? 'default' : 'destructive'} className="text-[10px] px-1.5 py-0 h-4">
+            <Badge
+              variant={isNeutral ? 'outline' : isBuy ? 'default' : 'destructive'}
+              className={`text-[10px] px-1.5 py-0 h-4 ${
+                isNeutral
+                  ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                  : isBuy
+                    ? 'bg-emerald-600'
+                    : 'bg-red-600'
+              }`}
+            >
               {signal.signalType}
             </Badge>
+            {/* Regime badge */}
+            {regimeInfo && (
+              <Badge
+                variant="outline"
+                className={`text-[9px] px-1 py-0 h-4 ${
+                  regimeInfo.regime === 'TRENDING_UP'
+                    ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
+                    : regimeInfo.regime === 'TRENDING_DOWN'
+                      ? 'bg-red-500/15 text-red-600 border-red-500/30'
+                      : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                }`}
+              >
+                {regimeInfo.regime === 'TRENDING_UP' ? '📈' : regimeInfo.regime === 'TRENDING_DOWN' ? '📉' : '⛔'} {regimeInfo.regime.replace('_', ' ')}
+              </Badge>
+            )}
             <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${sConfig.bg} ${sConfig.color} ${sConfig.border}`}>
               <Zap className="h-2.5 w-2.5 mr-0.5" />
               {sConfig.label}
@@ -204,8 +245,20 @@ function SignalCard({ signal }: { signal: Signal }) {
             </Badge>
           </div>
           <p className="text-[11px] text-muted-foreground mt-0.5">
-            {time} · {signal.timeframe} · R:R 1:{(risk > 0 ? reward / risk : 0).toFixed(1)}
+            {time} · {signal.timeframe}{!isNeutral && risk > 0 ? ` · R:R 1:${(reward / risk).toFixed(1)}` : ''}
           </p>
+          {/* Show blocking filter for NEUTRAL signals */}
+          {isNeutral && blockedFilter && (
+            <p className="text-[10px] text-red-500/80 mt-0.5">
+              ⛔ {blockedFilter.filter} blocked: {blockedFilter.reason.slice(0, 80)}
+            </p>
+          )}
+          {/* Show session info */}
+          {regimeInfo && regimeInfo.session !== 'MORNING' && regimeInfo.session !== 'AFTERNOON' && (
+            <p className="text-[10px] text-amber-600 mt-0.5">
+              🕐 Session: {regimeInfo.session.replace('_', ' ')}
+            </p>
+          )}
         </div>
       </div>
 
