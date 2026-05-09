@@ -47,11 +47,13 @@ export class RiskManager {
 
   calculateTrailingStop(trade: Trade, currentPrice: number): number {
     if (trade.signalType === 'BUY') {
-      const newTrailingStop = currentPrice * 0.995;
+      // 1% trail for BUY — gives more room for natural price fluctuation
+      const newTrailingStop = currentPrice * 0.99;
       const currentStop = trade.trailingStop || trade.stopLoss;
       return Math.max(currentStop, newTrailingStop);
     } else {
-      const newTrailingStop = currentPrice * 1.005;
+      // 1% trail for SELL
+      const newTrailingStop = currentPrice * 1.01;
       const currentStop = trade.trailingStop || trade.stopLoss;
       return Math.min(currentStop, newTrailingStop);
     }

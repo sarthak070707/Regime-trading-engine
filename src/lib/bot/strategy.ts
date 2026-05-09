@@ -388,6 +388,38 @@ export function checkExitConditions(
     });
   }
 
+  // 10. TIME-BASED EXIT — Intraday square-off warning
+  // Warn 30 min before square-off (14:45 IST), urgent 15 min before (15:00 IST)
+  const now = new Date();
+  const istOffset = 5.5 * 60 * 60 * 1000;
+  const ist = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
+  const istTotalMinutes = ist.getHours() * 60 + ist.getMinutes();
+  const squareOffMinutes = 15 * 60 + 15; // 15:15 IST
+  const minutesToSquareOff = squareOffMinutes - istTotalMinutes;
+
+  if (minutesToSquareOff <= 30 && minutesToSquareOff > 0) {
+    const isUrgent = minutesToSquareOff <= 15;
+    exitReasons.push({
+      reason: 'MARKET_CLOSE',
+      description: `Market closes in ${minutesToSquareOff} min. Square off intraday positions before 15:15 IST to avoid auto-close.`,
+      urgency: isUrgent ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+
+  // 11. BREAKEVEN STOP — If in profit, move SL to breakeven (informational)
+  if (pnl > 0 && riskMultiple >= 0.5 && riskMultiple < 1.0) {
+    const breakevenStop = entryPrice;
+    const currentSL = trailingStop || stopLoss;
+    const slAtBreakeven = isBuy ? currentSL >= breakevenStop : currentSL <= breakevenStop;
+    if (!slAtBreakeven) {
+      exitReasons.push({
+        reason: 'TAKE_PROFIT_HALF',
+        description: `In profit (₹${pnl.toFixed(2)}, ${pnlPercent.toFixed(1)}%). Move your stop loss to breakeven ₹${entryPrice.toFixed(2)} to make this a risk-free trade.`,
+        urgency: 'WATCH',
+      });
+    }
+  }
+
   // If no exit reasons, return null (trade is healthy)
   if (exitReasons.length === 0) return null;
 

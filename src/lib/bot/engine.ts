@@ -639,6 +639,12 @@ function closeTrade(trade: Trade, exitPrice: number, reason: string) {
   // Reset trade cooldown so this stock can open a new trade sooner
   engine.lastTradeTime.delete(trade.stock);
 
+  // Clean up stale exit signals for this trade's stock
+  // Only remove exit signals that belong to THIS trade (not other trades for same stock)
+  engine.recentExitSignals = engine.recentExitSignals.filter(
+    es => es.tradeId !== trade.id
+  );
+
   const emoji = pnl >= 0 ? '💰' : '💸';
   addLog('TRADE', `${emoji} CLOSED ${trade.signalType} ${trade.stock} @ ₹${exitPrice} | P&L: ₹${pnl} (${pnlPercent}%) | Reason: ${reason}`);
 }
@@ -690,10 +696,12 @@ export function getBotState() {
     .map(([symbol, s]) => {
       // Get the most recent signal for this stock
       const lastSignal = engine.recentSignals.find(sig => sig.stock === symbol);
-      // Get exit signal for this stock
-      const exitSignal = engine.recentExitSignals.find(es => es.stock === symbol);
       // Get active trade for this stock
       const activeTrade = engine.activeTrades.find(t => t.stock === symbol);
+      // Get exit signal for this stock — ONLY if there's an active trade (prevent stale signals)
+      const exitSignal = activeTrade
+        ? engine.recentExitSignals.find(es => es.stock === symbol && es.tradeId === activeTrade.id)
+        : null;
       return {
         symbol,
         price: s.currentPrice,
