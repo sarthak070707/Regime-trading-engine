@@ -243,7 +243,10 @@ async function runScanCycleAsync() {
   if (!engine.isRunning) return;
 
   const marketStatus = getMarketStatus();
-  addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}]...`);
+  // Only log scan start every 5th cycle (reduce log spam)
+  if (engine.lastScanTime === 0 || Date.now() - engine.lastScanTime > 60000) {
+    addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}]...`);
+  }
 
   if (engine.riskManager.isSquareOffTime()) {
     squareOffAllTrades('MARKET_CLOSE');
@@ -320,10 +323,9 @@ async function runScanCycleAsync() {
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
         addLog('SIGNAL', `🟢 ${result.signal.signalType} [${result.signal.signalStrength}] signal for ${symbol} at ₹${result.signal.entryPrice}`, result.reason);
         tryExecuteTrade(result.signal);
-      } else {
-        // Log why no signal was generated for this stock
-        addLog('INFO', `  ${getSymbolName(symbol)} (${symbol}): No signal — ${result.reason}`);
       }
+      // Don't log "No signal" for each stock every cycle - too noisy
+      // The scan results are still stored and available in the UI
 
       monitorTradesForStock(symbol, state.currentPrice);
 
@@ -343,6 +345,25 @@ async function runScanCycleAsync() {
   // Update last scan results
   engine.lastScanResults = scanResults;
   engine.lastScanTime = Date.now();
+
+  // Summary log: just one line per scan cycle
+  const signalCount = scanResults.filter(r => r.signal !== null).length;
+  if (signalCount > 0) {
+    addLog('INFO', `📊 Scan complete: ${signalCount} signal(s) generated`);
+  }
+  // Log near-signals only every ~60s to avoid spam
+  const lastNearLogTime = (globalThis as any)['__LAST_NEAR_LOG__'] || 0;
+  if (Date.now() - lastNearLogTime > 55000) {
+    const nearBuy = scanResults.filter(r => r.buyConditions.length >= 4 && !r.signal);
+    const nearSell = scanResults.filter(r => r.sellConditions.length >= 4 && !r.signal);
+    if (nearBuy.length > 0 || nearSell.length > 0) {
+      const nearBuyNames = nearBuy.map(r => `${r.symbol}(${r.buyConditions.length}/6)`).join(', ');
+      const nearSellNames = nearSell.map(r => `${r.symbol}(${r.sellConditions.length}/6)`).join(', ');
+      if (nearBuyNames) addLog('INFO', `📈 Near BUY: ${nearBuyNames}`);
+      if (nearSellNames) addLog('INFO', `📉 Near SELL: ${nearSellNames}`);
+    }
+    (globalThis as any)['__LAST_NEAR_LOG__'] = Date.now();
+  }
 }
 
 function runScanCycle() {
@@ -403,6 +424,11 @@ function closeTrade(trade: Trade, exitPrice: number, reason: string) {
   engine.closedTrades.unshift(trade);
   if (engine.closedTrades.length > 100) engine.closedTrades.pop();
   engine.riskManager.recordTradeResult(pnl);
+  // Reset lastSignal for this stock so it can generate new signals
+  const stockState = engine.stocks.get(trade.stock);
+  if (stockState) {
+    stockState.lastSignal = null;
+  }
   const emoji = pnl >= 0 ? '💰' : '💸';
   addLog('TRADE', `${emoji} CLOSED ${trade.signalType} ${trade.stock} @ ₹${exitPrice} | P&L: ₹${pnl} (${pnlPercent}%) | Reason: ${reason}`);
 }

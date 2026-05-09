@@ -113,7 +113,7 @@ const strengthConfig: Record<SignalStrength, { label: string; color: string; bg:
 };
 
 function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
-  const { quotes, recentSignals } = useTradingStore();
+  const { quotes, recentSignals, scanResults } = useTradingStore();
   const quote = quotes.find(q => q.symbol === stock.symbol);
   const name = NSE_NAMES[stock.symbol] || stock.symbol;
   const isPositive = quote ? quote.change >= 0 : true;
@@ -121,6 +121,11 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const signal = recentSignals.find(s => s.stock === stock.symbol);
   const signalStrength = stock.signalStrength || signal?.strength;
   const signalType = stock.signalType || signal?.signalType;
+
+  // Get scan result for condition counts
+  const scanResult = scanResults.find(r => r.symbol === stock.symbol);
+  const buyConditionsMet = scanResult?.buyConditions?.length ?? 0;
+  const sellConditionsMet = scanResult?.sellConditions?.length ?? 0;
 
   const recentCloses = stock.recentCloses;
 
@@ -226,6 +231,32 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             </div>
             <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
           </div>
+
+          {/* Signal Readiness Bars */}
+          {buyConditionsMet > 0 || sellConditionsMet > 0 ? (
+            <div className="pt-1 border-t border-border/30 space-y-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-emerald-600 w-7">BUY</span>
+                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${buyConditionsMet >= 5 ? 'bg-emerald-500' : buyConditionsMet >= 4 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                    style={{ width: `${(buyConditionsMet / 6) * 100}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{buyConditionsMet}/6</span>
+              </div>
+              <div className="flex items-center gap-2">
+                <span className="text-[10px] text-red-500 w-7">SELL</span>
+                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-500 ${sellConditionsMet >= 5 ? 'bg-red-500' : sellConditionsMet >= 4 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                    style={{ width: `${(sellConditionsMet / 6) * 100}%` }}
+                  />
+                </div>
+                <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{sellConditionsMet}/6</span>
+              </div>
+            </div>
+          ) : null}
         </div>
       ) : (
         <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
