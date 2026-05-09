@@ -1,6 +1,6 @@
 'use client';
 
-import { useTradingSocket } from '@/hooks/use-trading-socket';
+import { useTradingBot } from '@/hooks/use-trading-bot';
 import { useTradingStore } from '@/lib/trading-store';
 import { BotControls } from '@/components/trading/bot-controls';
 import { DailySummary } from '@/components/trading/daily-summary';
@@ -17,7 +17,7 @@ import { Bot, Wifi, WifiOff } from 'lucide-react';
 
 export default function TradingDashboard() {
   const { isConnected, isRunning, quotes } = useTradingStore();
-  useTradingSocket();
+  useTradingBot();
 
   return (
     <div className="min-h-screen flex flex-col bg-background">

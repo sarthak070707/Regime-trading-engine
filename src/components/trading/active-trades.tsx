@@ -1,7 +1,7 @@
 'use client';
 
 import { useTradingStore } from '@/lib/trading-store';
-import { useTradingSocket } from '@/hooks/use-trading-socket';
+import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
@@ -10,7 +10,7 @@ import { Activity, X, ArrowUpRight, ArrowDownRight, Clock } from 'lucide-react';
 import type { Trade } from '@/lib/trading-store';
 
 function ActiveTradeCard({ trade }: { trade: Trade }) {
-  const { closeTrade } = useTradingSocket();
+  const { closeTrade } = useTradingBot();
   const isBuy = trade.signalType === 'BUY';
   const time = new Date(trade.entryTime).toLocaleTimeString('en-IN', {
     hour: '2-digit',

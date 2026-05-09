@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useTradingStore } from '@/lib/trading-store';
-import { useTradingSocket } from '@/hooks/use-trading-socket';
+import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -19,7 +19,7 @@ const AVAILABLE_SYMBOLS = [
 
 export function ConfigPanel() {
   const { config } = useTradingStore();
-  const { updateConfig, updateWatchlist } = useTradingSocket();
+  const { updateConfig, updateWatchlist } = useTradingBot();
   const [localConfig, setLocalConfig] = useState(config);
   const [newSymbol, setNewSymbol] = useState('');
 

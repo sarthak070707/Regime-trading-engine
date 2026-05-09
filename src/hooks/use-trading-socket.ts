@@ -9,13 +9,19 @@ export function useTradingSocket() {
   const { setBotState, setConnected, setQuotes, addSignal, addTrade, updateTrade, addLog } = useTradingStore();
 
   useEffect(() => {
-    const socket = io('/?XTransformPort=3002', {
-      transports: ['websocket', 'polling'],
+    // Connect to trading bot service through Caddy gateway
+    // The XTransformPort query parameter tells Caddy to forward to port 3002
+    const socket = io({
+      path: '/socket.io',
+      transports: ['polling', 'websocket'],
+      query: {
+        XTransformPort: '3002',
+      },
       forceNew: true,
       reconnection: true,
-      reconnectionAttempts: 10,
+      reconnectionAttempts: 20,
       reconnectionDelay: 2000,
-      timeout: 10000,
+      timeout: 15000,
     });
 
     socketRef.current = socket;
@@ -25,8 +31,13 @@ export function useTradingSocket() {
       setConnected(true);
     });
 
-    socket.on('disconnect', () => {
-      console.log('Disconnected from trading bot');
+    socket.on('disconnect', (reason) => {
+      console.log('Disconnected from trading bot:', reason);
+      setConnected(false);
+    });
+
+    socket.on('connect_error', (error) => {
+      console.error('Connection error:', error.message);
       setConnected(false);
     });
 

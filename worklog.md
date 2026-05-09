@@ -43,5 +43,24 @@ Work Log:
 
 Stage Summary:
 - Full dashboard with all required panels
-- Real-time updates via Socket.io
+- Real-time updates via polling (2s interval)
 - Responsive design with 3-column grid on desktop
+---
+Task ID: 4
+Agent: Main
+Task: Fix Start button not working - migrate from Socket.io to in-process API
+
+Work Log:
+- Identified root cause: Socket.io mini-service on port 3002 kept crashing and gateway routing was unreliable (502 errors)
+- Migrated trading bot engine from separate mini-service to in-process singleton module (src/lib/bot/engine.ts)
+- Created REST API routes: /api/bot/state (GET), /api/bot/start (POST), /api/bot/stop (POST), /api/bot/config (POST), /api/bot/trade (POST)
+- Replaced Socket.io hook with polling-based hook (use-trading-bot.ts) that fetches state every 2 seconds
+- Updated all components to use new hook instead of Socket.io
+- Verified all API endpoints return correct data
+- Bot now starts/stops reliably through API calls
+
+Stage Summary:
+- Trading bot engine runs in-process (no external service dependency)
+- Start button works immediately - no connection issues
+- State polling every 2 seconds provides real-time-like updates
+- All bot features preserved: indicators, strategy, risk management, trade execution

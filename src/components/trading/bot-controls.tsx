@@ -1,7 +1,7 @@
 'use client';
 
 import { useTradingStore } from '@/lib/trading-store';
-import { useTradingSocket } from '@/hooks/use-trading-socket';
+import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -10,7 +10,7 @@ import { Play, Square, Wifi, WifiOff, Activity } from 'lucide-react';
 
 export function BotControls() {
   const { isRunning, isConnected, config } = useTradingStore();
-  const { startBot, stopBot } = useTradingSocket();
+  const { startBot, stopBot } = useTradingBot();
 
   return (
     <Card className="border-border/50">
