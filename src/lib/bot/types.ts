@@ -42,9 +42,52 @@ export interface Signal {
   shouldOpenTrade?: boolean;
 }
 
+export type ExitReason = 
+  | 'STOP_LOSS_HIT'
+  | 'TARGET_HIT'
+  | 'TRAILING_STOP'
+  | 'SIGNAL_REVERSAL'
+  | 'RSI_OVERBOUGHT'
+  | 'RSI_OVERSOLD'
+  | 'EMA_CROSSOVER'
+  | 'OPPOSITE_SIGNAL'
+  | 'MARKET_CLOSE'
+  | 'MANUAL_CLOSE'
+  | 'REMOVED_FROM_WATCHLIST'
+  | 'BOT_STOPPED'
+  | 'ENGINE_RESET'
+  | 'TAKE_PROFIT_HALF'
+  | 'ADX_WEAKENING'
+  | 'VOLUME_DRYING';
+
+export interface ExitSignal {
+  id: string;
+  tradeId: string;
+  stock: string;
+  /** The original trade direction (BUY or SELL) */
+  tradeDirection: 'BUY' | 'SELL';
+  /** EXIT means close this trade now */
+  signalType: 'EXIT';
+  entryPrice: number;
+  currentPrice: number;
+  stopLoss: number;
+  target: number;
+  trailingStop?: number;
+  pnl: number;
+  pnlPercent: number;
+  exitReason: ExitReason;
+  /** Human-readable explanation of WHY to exit */
+  exitDescription: string;
+  /** Urgency: IMMEDIATE = exit now, WARNING = consider exiting, WATCH = monitor closely */
+  urgency: 'IMMEDIATE' | 'WARNING' | 'WATCH';
+  timestamp: number;
+  indicators: Indicators;
+}
+
 export interface ScanResult {
   symbol: string;
   signal: Signal | null;
+  exitSignal: ExitSignal | null;
   buyConditions: string[];
   sellConditions: string[];
   reason: string;

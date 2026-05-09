@@ -25,6 +25,44 @@ export interface Indicators {
 
 export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 
+export type ExitReason = 
+  | 'STOP_LOSS_HIT'
+  | 'TARGET_HIT'
+  | 'TRAILING_STOP'
+  | 'SIGNAL_REVERSAL'
+  | 'RSI_OVERBOUGHT'
+  | 'RSI_OVERSOLD'
+  | 'EMA_CROSSOVER'
+  | 'OPPOSITE_SIGNAL'
+  | 'MARKET_CLOSE'
+  | 'MANUAL_CLOSE'
+  | 'REMOVED_FROM_WATCHLIST'
+  | 'BOT_STOPPED'
+  | 'ENGINE_RESET'
+  | 'TAKE_PROFIT_HALF'
+  | 'ADX_WEAKENING'
+  | 'VOLUME_DRYING';
+
+export interface ExitSignal {
+  id: string;
+  tradeId: string;
+  stock: string;
+  tradeDirection: 'BUY' | 'SELL';
+  signalType: 'EXIT';
+  entryPrice: number;
+  currentPrice: number;
+  stopLoss: number;
+  target: number;
+  trailingStop?: number;
+  pnl: number;
+  pnlPercent: number;
+  exitReason: ExitReason;
+  exitDescription: string;
+  urgency: 'IMMEDIATE' | 'WARNING' | 'WATCH';
+  timestamp: number;
+  indicators: Indicators;
+}
+
 export interface Signal {
   id: string;
   stock: string;
@@ -99,6 +137,10 @@ export interface StockQuoteWithIndicators {
   signalStrength?: SignalStrength;
   /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
   shouldOpenTrade?: boolean;
+  /** Current exit signal for this stock (if any active trade) */
+  exitSignal?: ExitSignal | null;
+  /** Active trade for this stock (if any) */
+  activeTrade?: Trade | null;
 }
 
 export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
@@ -106,6 +148,7 @@ export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
 export interface ScanResult {
   symbol: string;
   signal: Signal | null;
+  exitSignal: ExitSignal | null;
   buyConditions: string[];
   sellConditions: string[];
   reason: string;
@@ -116,6 +159,7 @@ export interface BotState {
   config: BotConfig;
   activeTrades: Trade[];
   recentSignals: Signal[];
+  recentExitSignals: ExitSignal[];
   dailyStats: DailyStats;
   stockQuotes: StockQuoteWithIndicators[];
   logs: BotLogEntry[];
@@ -154,6 +198,7 @@ const initialState: BotState = {
   },
   activeTrades: [],
   recentSignals: [],
+  recentExitSignals: [],
   dailyStats: {
     totalTrades: 0,
     wins: 0,

@@ -230,8 +230,8 @@ export default function TradingDashboard() {
             </div>
             <div className="flex items-center gap-4">
               <span>Risk First, Profit Second</span>
+              <span>Auto Exit: SL / Target / Trail / RSI / EMA</span>
               <span>₹1K–₹50K Capital</span>
-              <span>5m / 15m Candles</span>
             </div>
           </div>
         </div>

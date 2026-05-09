@@ -1,4 +1,4 @@
-import type { Indicators, Signal, SignalStrength, ScanResult, Candle } from './types';
+import type { Indicators, Signal, SignalStrength, ScanResult, ExitSignal, ExitReason, Trade, Candle } from './types';
 
 // ============================================================
 // Signal Generation Strategy
@@ -199,6 +199,7 @@ export function runDetailedStrategy(
     return {
       symbol: stock,
       signal: null,
+      exitSignal: null,
       buyConditions: buySignalResult.reasons,
       sellConditions: sellSignalResult.reasons,
       reason: `Buy ${buyConditionsMet}/6 | Sell ${sellConditionsMet}/6 — insufficient for signal`,
@@ -236,6 +237,7 @@ export function runDetailedStrategy(
   return {
     symbol: stock,
     signal,
+    exitSignal: null,
     buyConditions: buySignalResult.reasons,
     sellConditions: sellSignalResult.reasons,
     reason: `${dominantDirection} [${signalStrength}] ${tradeLabel}: ${signalResult.reasons.join(', ')} (${dominantConditionsMet}/6)`,
@@ -244,4 +246,176 @@ export function runDetailedStrategy(
 
 export function isOppositeSignal(tradeSignalType: 'BUY' | 'SELL', newSignalType: 'BUY' | 'SELL'): boolean {
   return (tradeSignalType === 'BUY' && newSignalType === 'SELL') || (tradeSignalType === 'SELL' && newSignalType === 'BUY');
+}
+
+// ============================================================
+// EXIT SIGNAL STRATEGY
+// ============================================================
+// Evaluates whether an active trade should be closed.
+// Returns an ExitSignal with urgency level and reason.
+// ============================================================
+
+export function checkExitConditions(
+  trade: Trade,
+  currentPrice: number,
+  indicators: Indicators,
+  candles: Candle[]
+): ExitSignal | null {
+  const isBuy = trade.signalType === 'BUY';
+  const entryPrice = trade.entryPrice;
+  const stopLoss = trade.stopLoss;
+  const target = trade.target;
+  const trailingStop = trade.trailingStop;
+
+  // Calculate current P&L
+  const pnl = isBuy
+    ? (currentPrice - entryPrice) * trade.quantity
+    : (entryPrice - currentPrice) * trade.quantity;
+  const pnlPercent = isBuy
+    ? ((currentPrice - entryPrice) / entryPrice) * 100
+    : ((entryPrice - currentPrice) / entryPrice) * 100;
+
+  const risk = Math.abs(entryPrice - stopLoss);
+  const reward = Math.abs(target - entryPrice);
+  const riskMultiple = risk > 0 ? (isBuy ? (currentPrice - entryPrice) / risk : (entryPrice - currentPrice) / risk) : 0;
+
+  // Collect all exit reasons with urgency
+  const exitReasons: { reason: ExitReason; description: string; urgency: 'IMMEDIATE' | 'WARNING' | 'WATCH' }[] = [];
+
+  // 1. STOP LOSS HIT — IMMEDIATE
+  const slHit = isBuy ? currentPrice <= stopLoss : currentPrice >= stopLoss;
+  if (slHit) {
+    exitReasons.push({
+      reason: 'STOP_LOSS_HIT',
+      description: `Price ${isBuy ? 'dropped below' : 'rose above'} stop loss ₹${stopLoss.toFixed(2)}. Current: ₹${currentPrice.toFixed(2)}`,
+      urgency: 'IMMEDIATE',
+    });
+  }
+
+  // 2. TARGET HIT — IMMEDIATE (or WARNING for partial booking)
+  const tgtHit = isBuy ? currentPrice >= target : currentPrice <= target;
+  if (tgtHit) {
+    exitReasons.push({
+      reason: 'TARGET_HIT',
+      description: `Target ₹${target.toFixed(2)} reached! P&L: ₹${pnl.toFixed(2)} (${pnlPercent.toFixed(2)}%). Book profits now.`,
+      urgency: 'IMMEDIATE',
+    });
+  }
+
+  // 3. TRAILING STOP HIT — IMMEDIATE
+  if (trailingStop) {
+    const trailHit = isBuy ? currentPrice <= trailingStop : currentPrice >= trailingStop;
+    if (trailHit) {
+      exitReasons.push({
+        reason: 'TRAILING_STOP',
+        description: `Trailing stop ₹${trailingStop.toFixed(2)} hit. Price reversed from best level. Lock in ₹${pnl.toFixed(2)} profit.`,
+        urgency: 'IMMEDIATE',
+      });
+    }
+  }
+
+  // 4. SIGNAL REVERSAL — WARNING/IMMEDIATE
+  // When opposite conditions are strong (4+/6), it's a signal reversal
+  const oppositeResult = isBuy
+    ? checkSellConditions(currentPrice, indicators, 'trade')
+    : checkBuyConditions(currentPrice, indicators, 'trade');
+
+  if (oppositeResult.passed) {
+    exitReasons.push({
+      reason: 'SIGNAL_REVERSAL',
+      description: `Strong ${isBuy ? 'SELL' : 'BUY'} signal detected (${oppositeResult.conditionsMet}/6 conditions). Trend may be reversing. Consider exiting.`,
+      urgency: oppositeResult.conditionsMet >= 5 ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+
+  // 5. RSI EXTREME — WARNING
+  if (isBuy && indicators.rsi > 75) {
+    exitReasons.push({
+      reason: 'RSI_OVERBOUGHT',
+      description: `RSI at ${indicators.rsi.toFixed(1)} — overbought territory. Price may pull back. Consider booking partial profits.`,
+      urgency: indicators.rsi > 80 ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+  if (!isBuy && indicators.rsi < 25) {
+    exitReasons.push({
+      reason: 'RSI_OVERSOLD',
+      description: `RSI at ${indicators.rsi.toFixed(1)} — oversold territory. Short covering bounce likely. Consider exiting short.`,
+      urgency: indicators.rsi < 20 ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+
+  // 6. EMA CROSSOVER — WARNING
+  if (isBuy && indicators.ema9 < indicators.ema20) {
+    exitReasons.push({
+      reason: 'EMA_CROSSOVER',
+      description: `EMA9 crossed below EMA20 — bearish crossover. The uptrend is weakening.`,
+      urgency: currentPrice < indicators.ema9 ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+  if (!isBuy && indicators.ema9 > indicators.ema20) {
+    exitReasons.push({
+      reason: 'EMA_CROSSOVER',
+      description: `EMA9 crossed above EMA20 — bullish crossover. The downtrend is weakening.`,
+      urgency: currentPrice > indicators.ema9 ? 'IMMEDIATE' : 'WARNING',
+    });
+  }
+
+  // 7. ADX WEAKENING — WATCH
+  // If ADX drops below 15, trend is losing momentum
+  if (indicators.adx < 15 && riskMultiple > 0.5) {
+    exitReasons.push({
+      reason: 'ADX_WEAKENING',
+      description: `ADX at ${indicators.adx.toFixed(1)} — trend momentum fading. No strong directional bias. Consider exiting with ${pnlPercent.toFixed(1)}% profit.`,
+      urgency: indicators.adx < 12 ? 'WARNING' : 'WATCH',
+    });
+  }
+
+  // 8. VOLUME DRYING UP — WATCH
+  if (!indicators.volumeSpike && indicators.currentVolume < indicators.avgVolume * 0.6 && riskMultiple > 0.3) {
+    exitReasons.push({
+      reason: 'VOLUME_DRYING',
+      description: `Volume at ${(indicators.currentVolume / 1000000).toFixed(1)}M is ${(indicators.currentVolume / indicators.avgVolume * 100).toFixed(0)}% of avg — participation declining. Move may be running out of steam.`,
+      urgency: 'WATCH',
+    });
+  }
+
+  // 9. TAKE PROFIT at 1:1 R:R — WATCH
+  if (riskMultiple >= 1.0 && riskMultiple < 1.5 && pnl > 0 && !tgtHit) {
+    exitReasons.push({
+      reason: 'TAKE_PROFIT_HALF',
+      description: `At 1:1 R:R (₹${pnl.toFixed(2)} profit). You can book partial profits and trail the rest with SL at breakeven.`,
+      urgency: 'WATCH',
+    });
+  }
+
+  // If no exit reasons, return null (trade is healthy)
+  if (exitReasons.length === 0) return null;
+
+  // Sort by urgency: IMMEDIATE > WARNING > WATCH
+  const urgencyOrder = { IMMEDIATE: 0, WARNING: 1, WATCH: 2 };
+  exitReasons.sort((a, b) => urgencyOrder[a.urgency] - urgencyOrder[b.urgency]);
+
+  // Return the most urgent exit signal
+  const primary = exitReasons[0];
+  const allDescriptions = exitReasons.map(e => e.description).join(' | ');
+
+  return {
+    id: `exit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    tradeId: trade.id,
+    stock: trade.stock,
+    tradeDirection: trade.signalType,
+    signalType: 'EXIT',
+    entryPrice,
+    currentPrice,
+    stopLoss,
+    target,
+    trailingStop,
+    pnl: Math.round(pnl * 100) / 100,
+    pnlPercent: Math.round(pnlPercent * 100) / 100,
+    exitReason: primary.reason,
+    exitDescription: allDescriptions,
+    urgency: primary.urgency,
+    timestamp: Date.now(),
+    indicators,
+  };
 }

@@ -490,3 +490,24 @@ export function registerDynamicSymbol(symbol: string): boolean {
   console.log(`[market-data] Dynamically registered ${symbol} as ${yahooSymbol}`);
   return true;
 }
+
+// ============================================================
+// Clear candle cache for a specific symbol
+// Called when watchlist changes to force fresh data fetch
+// ============================================================
+
+export function clearCandleCache(symbol: string) {
+  // Clear all candle cache entries for this symbol
+  const keysToDelete: string[] = [];
+  for (const key of candleCache.keys()) {
+    if (key.startsWith(symbol)) {
+      keysToDelete.push(key);
+    }
+  }
+  for (const key of keysToDelete) {
+    candleCache.delete(key);
+  }
+  // Also clear quote cache
+  quoteCache.delete(symbol);
+  console.log(`[market-data] Cleared cache for ${symbol} (${keysToDelete.length} candle entries)`);
+}

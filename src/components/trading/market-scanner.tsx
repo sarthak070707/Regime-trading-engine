@@ -4,7 +4,7 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target } from 'lucide-react';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target, LogOut, AlertTriangle, ShieldAlert } from 'lucide-react';
 import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
 
 const NSE_NAMES: Record<string, string> = {
@@ -97,7 +97,7 @@ const strengthConfig: Record<SignalStrength, { label: string; color: string; bg:
 };
 
 function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
-  const { quotes, recentSignals, scanResults, activeTrades } = useTradingStore();
+  const { quotes, recentSignals, scanResults, activeTrades, recentExitSignals } = useTradingStore();
   const quote = quotes.find(q => q.symbol === stock.symbol);
   const name = NSE_NAMES[stock.symbol] || stock.symbol;
   const isPositive = quote ? quote.change >= 0 : true;
@@ -110,6 +110,9 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   // Check if there's an active trade for this stock
   const hasActiveTrade = activeTrades.some(t => t.stock === stock.symbol);
 
+  // Get exit signal for this stock
+  const exitSignal = stock.exitSignal || recentExitSignals.find(es => es.stock === stock.symbol);
+
   // Get scan result for condition counts
   const scanResult = scanResults.find(r => r.symbol === stock.symbol);
   const buyConditionsMet = scanResult?.buyConditions?.length ?? 0;
@@ -121,17 +124,21 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
 
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
-      hasActiveTrade
-        ? signalType === 'BUY'
-          ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
-          : 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
-        : signalType
-          ? signalType === 'BUY'
-            ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
-            : 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
-          : maxConditions >= 3
-            ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
-            : 'border-border/50 bg-card hover:border-border'
+      exitSignal?.urgency === 'IMMEDIATE'
+        ? 'border-red-500/40 bg-red-500/5 ring-1 ring-red-500/20'
+        : exitSignal?.urgency === 'WARNING'
+          ? 'border-amber-500/30 bg-amber-500/5'
+          : hasActiveTrade
+            ? signalType === 'BUY'
+              ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
+              : 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
+            : signalType
+              ? signalType === 'BUY'
+                ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
+                : 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
+              : maxConditions >= 3
+                ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+                : 'border-border/50 bg-card hover:border-border'
     }`}>
       {/* Header: Name + Price + Change */}
       <div className="flex items-start justify-between mb-2">
@@ -149,7 +156,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
               </Badge>
             )}
             {/* TRADE or WATCH badge */}
-            {signalType && (
+            {signalType && !exitSignal && (
               <Badge
                 variant="outline"
                 className={`text-[10px] px-1.5 py-0 h-4 ${
@@ -166,6 +173,27 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                   <><Zap className="h-2.5 w-2.5 mr-0.5" /> TRADE</>
                 ) : (
                   <><Eye className="h-2.5 w-2.5 mr-0.5" /> WATCH</>
+                )}
+              </Badge>
+            )}
+            {/* EXIT ALERT badge */}
+            {exitSignal && (
+              <Badge
+                variant={exitSignal.urgency === 'IMMEDIATE' ? 'destructive' : 'outline'}
+                className={`text-[10px] px-1.5 py-0 h-4 ${
+                  exitSignal.urgency === 'IMMEDIATE'
+                    ? 'animate-pulse'
+                    : exitSignal.urgency === 'WARNING'
+                      ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                      : 'bg-sky-500/15 text-sky-600 border-sky-500/30'
+                }`}
+              >
+                {exitSignal.urgency === 'IMMEDIATE' ? (
+                  <><AlertTriangle className="h-2.5 w-2.5 mr-0.5" /> EXIT NOW</>
+                ) : exitSignal.urgency === 'WARNING' ? (
+                  <><ShieldAlert className="h-2.5 w-2.5 mr-0.5" /> CONSIDER EXIT</>
+                ) : (
+                  <><Eye className="h-2.5 w-2.5 mr-0.5" /> MONITOR</>
                 )}
               </Badge>
             )}
@@ -248,6 +276,23 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             </div>
             <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
           </div>
+
+          {/* Exit Signal Description */}
+          {exitSignal && (
+            <div className={`p-2 rounded-md border text-[11px] ${
+              exitSignal.urgency === 'IMMEDIATE'
+                ? 'bg-red-500/10 border-red-500/30 text-red-700'
+                : exitSignal.urgency === 'WARNING'
+                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-700'
+                  : 'bg-sky-500/10 border-sky-500/30 text-sky-700'
+            }`}>
+              <div className="flex items-center gap-1 font-medium mb-0.5">
+                {exitSignal.urgency === 'IMMEDIATE' ? <AlertTriangle className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                Exit: {exitSignal.exitReason.replace(/_/g, ' ')}
+              </div>
+              <p className="text-[10px] opacity-80">{exitSignal.exitDescription.split(' | ')[0]}</p>
+            </div>
+          )}
 
           {/* Signal Readiness Bars */}
           {(buyConditionsMet > 0 || sellConditionsMet > 0) ? (

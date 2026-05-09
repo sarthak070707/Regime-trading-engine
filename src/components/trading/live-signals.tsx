@@ -1,17 +1,40 @@
 'use client';
 
 import { useTradingStore } from '@/lib/trading-store';
+import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Zap, Crosshair, Target, Eye } from 'lucide-react';
-import type { Signal, SignalStrength } from '@/lib/trading-store';
+import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Zap, Crosshair, Target, Eye, LogOut, AlertTriangle, ShieldAlert, Clock } from 'lucide-react';
+import type { Signal, SignalStrength, ExitSignal } from '@/lib/trading-store';
 
 const strengthConfig: Record<SignalStrength, { label: string; color: string; bg: string; border: string }> = {
   STRONG: { label: 'STRONG', color: 'text-emerald-700', bg: 'bg-emerald-500/15', border: 'border-emerald-500/30' },
   MODERATE: { label: 'MODERATE', color: 'text-amber-700', bg: 'bg-amber-500/15', border: 'border-amber-500/30' },
   WEAK: { label: 'WEAK', color: 'text-muted-foreground', bg: 'bg-muted/50', border: 'border-border/50' },
+};
+
+const urgencyConfig: Record<string, { label: string; color: string; bg: string; border: string; icon: typeof AlertTriangle }> = {
+  IMMEDIATE: { label: 'EXIT NOW', color: 'text-red-700', bg: 'bg-red-500/15', border: 'border-red-500/30', icon: AlertTriangle },
+  WARNING: { label: 'CONSIDER EXIT', color: 'text-amber-700', bg: 'bg-amber-500/15', border: 'border-amber-500/30', icon: ShieldAlert },
+  WATCH: { label: 'MONITOR', color: 'text-sky-700', bg: 'bg-sky-500/15', border: 'border-sky-500/30', icon: Eye },
+};
+
+const exitReasonLabels: Record<string, string> = {
+  STOP_LOSS_HIT: 'Stop Loss Hit',
+  TARGET_HIT: 'Target Reached',
+  TRAILING_STOP: 'Trailing Stop Hit',
+  SIGNAL_REVERSAL: 'Signal Reversal',
+  RSI_OVERBOUGHT: 'RSI Overbought',
+  RSI_OVERSOLD: 'RSI Oversold',
+  EMA_CROSSOVER: 'EMA Crossover',
+  TAKE_PROFIT_HALF: '1:1 R:R — Book Partial',
+  ADX_WEAKENING: 'Trend Weakening',
+  VOLUME_DRYING: 'Volume Declining',
+  OPPOSITE_SIGNAL: 'Opposite Signal',
+  MARKET_CLOSE: 'Market Close',
+  MANUAL_CLOSE: 'Manual Close',
 };
 
 function RiskRewardBar({ entry, sl, target, isBuy }: { entry: number; sl: number; target: number; isBuy: boolean }) {
@@ -41,6 +64,98 @@ function RiskRewardBar({ entry, sl, target, isBuy }: { entry: number; sl: number
   );
 }
 
+// Exit Signal Card
+function ExitSignalCard({ exitSignal }: { exitSignal: ExitSignal }) {
+  const { closeTrade } = useTradingBot();
+  const isBuy = exitSignal.tradeDirection === 'BUY';
+  const time = new Date(exitSignal.timestamp).toLocaleTimeString('en-IN', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+
+  const uConfig = urgencyConfig[exitSignal.urgency] || urgencyConfig.WATCH;
+  const UrgencyIcon = uConfig.icon;
+  const isProfit = exitSignal.pnl >= 0;
+
+  return (
+    <div className={`p-3 rounded-lg border transition-colors ${
+      exitSignal.urgency === 'IMMEDIATE'
+        ? 'border-red-500/30 bg-red-500/5 hover:border-red-500/50'
+        : exitSignal.urgency === 'WARNING'
+          ? 'border-amber-500/25 bg-amber-500/5 hover:border-amber-500/45'
+          : 'border-sky-500/20 bg-sky-500/5 hover:border-sky-500/40'
+    }`}>
+      {/* Header */}
+      <div className="flex items-start gap-2 mb-2">
+        <div className={`p-1.5 rounded-md shrink-0 ${
+          exitSignal.urgency === 'IMMEDIATE' ? 'bg-red-100 text-red-700' :
+          exitSignal.urgency === 'WARNING' ? 'bg-amber-100 text-amber-700' :
+          'bg-sky-100 text-sky-700'
+        }`}>
+          <LogOut className="h-4 w-4" />
+        </div>
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5 flex-wrap">
+            <span className="font-semibold text-sm">{exitSignal.stock}</span>
+            <Badge variant="destructive" className="text-[10px] px-1.5 py-0 h-4">
+              EXIT {exitSignal.tradeDirection}
+            </Badge>
+            <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${uConfig.bg} ${uConfig.color} ${uConfig.border}`}>
+              <UrgencyIcon className="h-2.5 w-2.5 mr-0.5" />
+              {uConfig.label}
+            </Badge>
+            <Badge variant="outline" className="text-[10px] px-1.5 py-0 h-4 bg-muted/50 text-muted-foreground">
+              {exitReasonLabels[exitSignal.exitReason] || exitSignal.exitReason}
+            </Badge>
+          </div>
+          <p className="text-[11px] text-muted-foreground mt-0.5">
+            {time} · P&L: <span className={isProfit ? 'text-emerald-600 font-medium' : 'text-red-500 font-medium'}>
+              {isProfit ? '+' : ''}₹{exitSignal.pnl.toFixed(2)} ({exitSignal.pnlPercent.toFixed(2)}%)
+            </span>
+          </p>
+        </div>
+      </div>
+
+      {/* Exit Description */}
+      <p className="text-[11px] text-muted-foreground mb-2 leading-relaxed">
+        {exitSignal.exitDescription.split(' | ')[0]}
+      </p>
+
+      {/* Price Levels */}
+      <div className="grid grid-cols-4 gap-1.5 text-[10px] mb-2 p-1.5 rounded bg-muted/30">
+        <div>
+          <span className="text-muted-foreground">Entry</span>
+          <p className="font-mono font-medium">₹{exitSignal.entryPrice.toFixed(2)}</p>
+        </div>
+        <div>
+          <span className="text-muted-foreground">Current</span>
+          <p className={`font-mono font-medium ${isProfit ? 'text-emerald-600' : 'text-red-500'}`}>₹{exitSignal.currentPrice.toFixed(2)}</p>
+        </div>
+        <div>
+          <span className="text-muted-foreground">SL</span>
+          <p className="font-mono font-medium text-red-500">₹{exitSignal.stopLoss.toFixed(2)}</p>
+        </div>
+        <div>
+          <span className="text-muted-foreground">Target</span>
+          <p className="font-mono font-medium text-emerald-600">₹{exitSignal.target.toFixed(2)}</p>
+        </div>
+      </div>
+
+      {/* Exit Button */}
+      <Button
+        size="sm"
+        variant={exitSignal.urgency === 'IMMEDIATE' ? 'destructive' : 'outline'}
+        className="w-full h-7 text-xs gap-1.5"
+        onClick={() => closeTrade(exitSignal.tradeId)}
+      >
+        <LogOut className="h-3 w-3" />
+        Close {exitSignal.tradeDirection} Position
+      </Button>
+    </div>
+  );
+}
+
 function SignalCard({ signal }: { signal: Signal }) {
   const isBuy = signal.signalType === 'BUY';
   const time = new Date(signal.timestamp).toLocaleTimeString('en-IN', {
@@ -53,10 +168,6 @@ function SignalCard({ signal }: { signal: Signal }) {
   const sConfig = strengthConfig[strength];
   const risk = Math.abs(signal.entryPrice - signal.stopLoss);
   const reward = Math.abs(signal.target - signal.entryPrice);
-
-  const handleExecute = () => {
-    console.log(`[EXECUTE INTENT] ${signal.signalType} ${signal.stock} @ ₹${signal.entryPrice} | SL: ₹${signal.stopLoss} | TGT: ₹${signal.target}`);
-  };
 
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
@@ -77,7 +188,6 @@ function SignalCard({ signal }: { signal: Signal }) {
               <Zap className="h-2.5 w-2.5 mr-0.5" />
               {sConfig.label}
             </Badge>
-            {/* TRADE or WATCH badge */}
             <Badge
               variant="outline"
               className={`text-[10px] px-1.5 py-0 h-4 ${
@@ -150,7 +260,7 @@ function SignalCard({ signal }: { signal: Signal }) {
         size="sm"
         variant="outline"
         className="w-full h-7 text-xs gap-1.5"
-        onClick={handleExecute}
+        onClick={() => console.log(`[EXECUTE INTENT] ${signal.signalType} ${signal.stock} @ ₹${signal.entryPrice}`)}
       >
         <Crosshair className="h-3 w-3" />
         Execute Signal
@@ -160,7 +270,17 @@ function SignalCard({ signal }: { signal: Signal }) {
 }
 
 export function LiveSignals() {
-  const { recentSignals } = useTradingStore();
+  const { recentSignals, recentExitSignals } = useTradingStore();
+
+  // Combine entry and exit signals, sorted by time (most recent first)
+  const allSignals: Array<{ type: 'entry'; signal: Signal } | { type: 'exit'; signal: ExitSignal }> = [
+    ...recentSignals.map(s => ({ type: 'entry' as const, signal: s })),
+    ...recentExitSignals.map(s => ({ type: 'exit' as const, signal: s })),
+  ].sort((a, b) => b.signal.timestamp - a.signal.timestamp);
+
+  // Count exit alerts by urgency
+  const immediateExits = recentExitSignals.filter(e => e.urgency === 'IMMEDIATE').length;
+  const warningExits = recentExitSignals.filter(e => e.urgency === 'WARNING').length;
 
   return (
     <Card className="border-border/50">
@@ -170,23 +290,40 @@ export function LiveSignals() {
             <TrendingUp className="h-4 w-4" />
             Live Signals
           </div>
-          <Badge variant="outline" className="text-xs">
-            {recentSignals.length} signals
-          </Badge>
+          <div className="flex items-center gap-1.5">
+            {immediateExits > 0 && (
+              <Badge variant="destructive" className="text-[10px] px-1.5 gap-0.5 animate-pulse">
+                🚨 {immediateExits} Exit
+              </Badge>
+            )}
+            {warningExits > 0 && (
+              <Badge variant="outline" className="text-[10px] px-1.5 gap-0.5 bg-amber-500/10 text-amber-600 border-amber-500/20">
+                ⚠️ {warningExits} Warn
+              </Badge>
+            )}
+            <Badge variant="outline" className="text-xs">
+              {recentSignals.length} entry
+            </Badge>
+          </div>
         </CardTitle>
       </CardHeader>
       <CardContent className="p-2">
-        <ScrollArea className="h-[300px]">
-          {recentSignals.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-[220px] text-muted-foreground">
+        <ScrollArea className="h-[350px]">
+          {allSignals.length === 0 ? (
+            <div className="flex flex-col items-center justify-center h-[250px] text-muted-foreground">
               <TrendingDown className="h-10 w-10 mb-3 opacity-40" />
               <p className="text-sm font-medium">No signals yet</p>
               <p className="text-xs mt-1">Start the bot to begin scanning</p>
+              <p className="text-[11px] mt-2 text-muted-foreground/70 max-w-[200px] text-center">
+                Entry &amp; EXIT signals will appear here when conditions are met
+              </p>
             </div>
           ) : (
             <div className="space-y-2 px-1">
-              {recentSignals.map((signal) => (
-                <SignalCard key={signal.id} signal={signal} />
+              {allSignals.map((item) => (
+                item.type === 'exit'
+                  ? <ExitSignalCard key={item.signal.id} exitSignal={item.signal} />
+                  : <SignalCard key={item.signal.id} signal={item.signal} />
               ))}
             </div>
           )}

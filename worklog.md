@@ -1,36 +1,24 @@
 ---
 Task ID: 1
 Agent: main
-Task: Fix signal generation for all user-chosen stocks in the intraday trading bot
+Task: Implement EXIT signals for intraday trading bot
 
 Work Log:
-- Read all critical files: engine.ts, strategy.ts, market-data.ts, types.ts, API routes, frontend components
-- Tested API to identify root cause: ALL stocks had conditions met (5-6/6) but were blocked by "BUY/SELL cooldown"
-- Found that maxOpenTrades=2 caused the same stocks (TATASTEEL, SBIN) to cycle endlessly
-- Core problem: 5-minute cooldown on SIGNAL DISPLAY prevented signals from being visible, even though conditions were met
-- Redesigned strategy.ts: separated signal DISPLAY from trade EXECUTION
-  - Signal display: 3/6 conditions minimum (was 4/6), lower RSI/ADX thresholds for visibility
-  - Trade execution: 4/6 conditions minimum (original strict threshold)
-  - Added `shouldOpenTrade` flag to Signal type
-  - Removed cooldown from signal generation entirely
-- Rewrote engine.ts with new globalThis key (__INTRADAY_BOT_ENGINE_V2__)
-  - Moved cooldown to trade execution only (not signal display)
-  - Increased maxOpenTrades from 2 to 5
-  - When watchlist changes, close trades for removed stocks to free up slots
-  - Monitor trades for stocks not in current watchlist
-- Updated types.ts: added `shouldOpenTrade` field to Signal
-- Updated trading-store.ts: added `shouldOpenTrade` to Signal and StockQuoteWithIndicators
-- Updated market-scanner.tsx: show TRADE/WATCH/IN TRADE badges for each stock
-- Updated live-signals.tsx: show TRADE/WATCH badges on signal cards
-- Added more NSE symbols to market-data.ts: ASHOKLEY, BHARTIARTL, TATAMOTORS, DIVISLAB, SBILIFE, HDFCLIFE
-- Updated config-panel.tsx with additional symbols and categories
-- End-to-end test verified: ALL stocks in any watchlist now generate visible signals
+- Read all existing files: engine.ts, strategy.ts, types.ts, market-data.ts, risk-manager.ts, trading-store.ts, all UI components
+- Added ExitSignal type and ExitReason union type to types.ts
+- Added checkExitConditions() function to strategy.ts with 9 exit condition checks
+- Updated engine.ts: integrated exit signals, auto-close IMMEDIATE trades, added clearCandleCache
+- Upgraded global key from V2 to V3 with automatic V2 cleanup
+- Fixed watchlist update to clear stale state for re-added stocks
+- Updated trading-store.ts with ExitSignal types and recentExitSignals field
+- Updated ActiveTrades: ExitAlertBanner, risk multiple badge, EXIT TRIGGERS guide
+- Updated LiveSignals: ExitSignalCard, combined entry+exit signals, urgency badges
+- Updated MarketScanner: EXIT NOW/CONSIDER EXIT/MONITOR badges, exit descriptions
+- Updated TradeHistory: exit reason badges, trade duration, color-coded borders
 
 Stage Summary:
-- Fixed the core issue: signals now display for ALL stocks regardless of trade cooldown
-- Every stock shows BUY/SELL with strength indicator (STRONG/MODERATE/WEAK)
-- TRADE badge appears when conditions are strong enough for execution (4/6+)
-- WATCH badge appears for weaker signals (3/6 conditions)
-- IN TRADE badge appears when stock has an active trade
-- maxOpenTrades increased from 2 to 5, allowing more stocks to have trades simultaneously
-- Watchlist changes properly close old trades and initialize new stocks
+- Complete EXIT signal system with 3 urgency levels (IMMEDIATE/WARNING/WATCH)
+- Auto-exit for IMMEDIATE urgency trades
+- Visual exit recommendations for WARNING and WATCH urgency
+- Fixed dynamic stock initialization with cache clearing
+- All TypeScript and lint checks pass

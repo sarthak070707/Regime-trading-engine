@@ -356,7 +356,7 @@ export function ConfigPanel() {
             )}
             {isCustom && !isValidating && validationResult?.valid && validationResult.name && (
               <p className="text-[10px] text-emerald-600 flex items-center gap-1">
-                <CheckCircle2 className="h-3 w-3" /> Found: {validationResult.name} (₹{validationResult.price?.toFixed(2)})
+                <CheckCircle2 className="h-3 w-3" /> Found: {validationResult.name}
               </p>
             )}
             {isCustom && !isValidating && validationResult && !validationResult.valid && sym.length >= 2 && (
