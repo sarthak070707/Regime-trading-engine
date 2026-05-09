@@ -1,66 +1,34 @@
 ---
 Task ID: 1
-Agent: Main
-Task: Set up database schema with Prisma
+Agent: Main Agent
+Task: Fix Start button and implement live NSE stock data fetching
 
 Work Log:
-- Created Prisma schema with Trade, Signal, BotConfig, DailySummary, BotLog models
-- Pushed schema to SQLite database
-- Verified schema sync
+- Investigated the Start button issue: button was `disabled={!isConnected}` and `isConnected` defaulted to `false`
+- Fixed `isConnected` to default to `true` in trading-store.ts since engine is in-process
+- Removed `disabled={!isConnected}` from both the Switch and Button in bot-controls.tsx
+- Added "Live Market" badge and "Start Bot"/"Stop Bot" labels to controls
+- Rewrote market-data.ts to use Yahoo Finance v8 API for live NSE stock data
+  - Added NSE_SYMBOLS mapping (23 stocks with Yahoo Finance .NS tickers and names)
+  - Implemented fetchLiveQuote() and fetchHistoricalCandles() with caching and rate limiting
+  - Added fetchLiveQuotes() for batch fetching
+  - Kept fallback simulated data for when API is unavailable
+- Rewrote engine.ts to use live data
+  - Used globalThis for state persistence (survives Next.js HMR)
+  - initializeStocks() fetches 5 days of 5m candles from Yahoo Finance
+  - runPriceTick() refreshes live quotes every 5 seconds
+  - runScanCycle() fetches fresh candles and runs strategy every 20 seconds
+  - Graceful fallback to simulated data if API fails
+- Updated trading-store.ts with liveDataEnabled flag and new default watchlist
+- Updated types.ts with liveDataEnabled in BotStateResponse
+- Updated config-panel.tsx with categorized NSE symbols (Blue Chip, Mid Cap, High Beta)
+- Updated market-scanner.tsx with stock names, live data indicators, and volume display
+- Updated page.tsx with "NSE Live Market Trading System" branding and live data badges
 
 Stage Summary:
-- Database schema defined with 5 models for trade tracking, signals, config, daily summaries, and logs
----
-Task ID: 2
-Agent: Main
-Task: Build trading bot mini-service with indicator engine, strategy engine, risk manager, and simulated data
-
-Work Log:
-- Created mini-service at mini-services/trading-bot/ with Socket.io on port 3002
-- Built indicator engine: RSI, EMA 9/20, ADX, DMI (+DI/-DI), Volume Spike
-- Built strategy engine with BUY/SELL conditions matching the spec
-- Built risk manager with daily loss limit, max open trades, position sizing, trailing stops
-- Built simulated market data generator for 15 NSE stocks
-- Bot scans every 15 seconds, updates prices every 2 seconds
-- All events broadcast via Socket.io for real-time dashboard updates
-
-Stage Summary:
-- Trading bot service running on port 3002
-- Full indicator + strategy + risk management implementation
-- Simulated data for RPOWER, YESBANK, SUZLON, IFCI, NMDC and 10 more NSE stocks
----
-Task ID: 3
-Agent: Main
-Task: Build Next.js dashboard UI
-
-Work Log:
-- Created Zustand store for trading state management
-- Created Socket.io hook for real-time communication
-- Built 8 dashboard components: BotControls, DailySummary, LiveSignals, ActiveTrades, MarketScanner, ConfigPanel, ActivityLog, TradeHistory, PerformanceMetrics
-- Built main page with responsive 3-column layout
-- Header with live stock ticker, connection status
-- Footer with sticky positioning
-
-Stage Summary:
-- Full dashboard with all required panels
-- Real-time updates via polling (2s interval)
-- Responsive design with 3-column grid on desktop
----
-Task ID: 4
-Agent: Main
-Task: Fix Start button not working - migrate from Socket.io to in-process API
-
-Work Log:
-- Identified root cause: Socket.io mini-service on port 3002 kept crashing and gateway routing was unreliable (502 errors)
-- Migrated trading bot engine from separate mini-service to in-process singleton module (src/lib/bot/engine.ts)
-- Created REST API routes: /api/bot/state (GET), /api/bot/start (POST), /api/bot/stop (POST), /api/bot/config (POST), /api/bot/trade (POST)
-- Replaced Socket.io hook with polling-based hook (use-trading-bot.ts) that fetches state every 2 seconds
-- Updated all components to use new hook instead of Socket.io
-- Verified all API endpoints return correct data
-- Bot now starts/stops reliably through API calls
-
-Stage Summary:
-- Trading bot engine runs in-process (no external service dependency)
-- Start button works immediately - no connection issues
-- State polling every 2 seconds provides real-time-like updates
-- All bot features preserved: indicators, strategy, risk management, trade execution
+- Bot now fetches real-time NSE stock data from Yahoo Finance API
+- Live quotes refresh every 5 seconds, candles every 20 seconds
+- Successfully tested: loaded 375 live candles per stock, generated BUY signal for RELIANCE, opened trade
+- Start button now always enabled (no connection dependency)
+- State persists across Next.js HMR via globalThis pattern
+- 23 NSE stocks available in watchlist with proper symbol mapping

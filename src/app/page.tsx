@@ -13,10 +13,10 @@ import { TradeHistory } from '@/components/trading/trade-history';
 import { PerformanceMetrics } from '@/components/trading/performance-metrics';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Badge } from '@/components/ui/badge';
-import { Bot, Wifi, WifiOff } from 'lucide-react';
+import { Bot, Wifi, Radio } from 'lucide-react';
 
 export default function TradingDashboard() {
-  const { isConnected, isRunning, quotes } = useTradingStore();
+  const { isConnected, isRunning, quotes, liveDataEnabled } = useTradingStore();
   useTradingBot();
 
   return (
@@ -31,7 +31,7 @@ export default function TradingDashboard() {
               </div>
               <div>
                 <h1 className="text-lg font-bold tracking-tight">IntradayBot</h1>
-                <p className="text-xs text-muted-foreground">NSE Intraday Trading System</p>
+                <p className="text-xs text-muted-foreground">NSE Live Market Trading System</p>
               </div>
             </div>
             <div className="flex items-center gap-3">
@@ -49,14 +49,15 @@ export default function TradingDashboard() {
                 </div>
               )}
               <div className="flex items-center gap-1.5">
-                {isConnected ? (
+                {liveDataEnabled && isRunning ? (
+                  <Badge variant="outline" className="text-xs gap-1 bg-emerald-500/10 text-emerald-600 border-emerald-500/20">
+                    <Radio className="h-3 w-3 animate-pulse" /> Live
+                  </Badge>
+                ) : isConnected ? (
                   <Wifi className="h-4 w-4 text-emerald-500" />
                 ) : (
-                  <WifiOff className="h-4 w-4 text-red-400" />
+                  <Wifi className="h-4 w-4 text-red-400" />
                 )}
-                <span className="text-xs text-muted-foreground">
-                  {isConnected ? 'Connected' : 'Disconnected'}
-                </span>
               </div>
             </div>
           </div>
@@ -110,12 +111,12 @@ export default function TradingDashboard() {
           <div className="flex items-center justify-between text-xs text-muted-foreground">
             <div className="flex items-center gap-2">
               <Bot className="h-3.5 w-3.5" />
-              <span>IntradayBot v1.0 — NSE Intraday Trading System</span>
+              <span>IntradayBot v2.0 — NSE Live Market Data (Yahoo Finance)</span>
             </div>
             <div className="flex items-center gap-4">
               <span>Risk First, Profit Second</span>
               <span>₹1K–₹50K Capital Range</span>
-              <span>5m / 15m Timeframes</span>
+              <span>5m / 15m Live Candles</span>
             </div>
           </div>
         </div>

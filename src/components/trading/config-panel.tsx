@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { useTradingStore } from '@/lib/trading-store';
 import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,13 +9,42 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Settings, Save, Plus, X } from 'lucide-react';
+import { Settings, Save, Plus, X, Radio } from 'lucide-react';
 
-const AVAILABLE_SYMBOLS = [
-  'RPOWER', 'YESBANK', 'SUZLON', 'IFCI', 'NMDC',
-  'TATASTEEL', 'SBIN', 'HDFCBANK', 'RELIANCE', 'INFY',
-  'WIPRO', 'ADANIENT', 'BANKBARODA', 'PNB', 'IDFCFIRSTB',
-];
+const NSE_SYMBOLS: Record<string, string> = {
+  RELIANCE: 'Reliance Industries',
+  SBIN: 'State Bank of India',
+  TATASTEEL: 'Tata Steel',
+  HDFCBANK: 'HDFC Bank',
+  INFY: 'Infosys',
+  WIPRO: 'Wipro',
+  ICICIBANK: 'ICICI Bank',
+  TCS: 'Tata Consultancy',
+  AXISBANK: 'Axis Bank',
+  KOTAKBANK: 'Kotak Mahindra Bank',
+  ADANIENT: 'Adani Enterprises',
+  BAJFINANCE: 'Bajaj Finance',
+  MARUTI: 'Maruti Suzuki',
+  SUNPHARMA: 'Sun Pharma',
+  HCLTECH: 'HCL Technologies',
+  RPOWER: 'Reliance Power',
+  YESBANK: 'Yes Bank',
+  SUZLON: 'Suzlon Energy',
+  IFCI: 'IFCI Ltd',
+  NMDC: 'NMDC Ltd',
+  BANKBARODA: 'Bank of Baroda',
+  PNB: 'Punjab National Bank',
+  IDFCFIRSTB: 'IDFC First Bank',
+};
+
+const AVAILABLE_SYMBOLS = Object.keys(NSE_SYMBOLS);
+
+// Categorized for quick add
+const SYMBOL_CATEGORIES = {
+  'Blue Chip': ['RELIANCE', 'HDFCBANK', 'INFY', 'TCS', 'ICICIBANK', 'SBIN', 'KOTAKBANK', 'BAJFINANCE'],
+  'Mid Cap': ['TATASTEEL', 'WIPRO', 'AXISBANK', 'SUNPHARMA', 'HCLTECH', 'MARUTI', 'ADANIENT'],
+  'High Beta': ['RPOWER', 'YESBANK', 'SUZLON', 'IFCI', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
+};
 
 export function ConfigPanel() {
   const { config } = useTradingStore();
@@ -23,13 +52,18 @@ export function ConfigPanel() {
   const [localConfig, setLocalConfig] = useState(config);
   const [newSymbol, setNewSymbol] = useState('');
 
+  // Sync with store
+  useEffect(() => {
+    setLocalConfig(config);
+  }, [config]);
+
   const handleSave = () => {
     updateConfig(localConfig);
   };
 
   const addSymbol = () => {
     const sym = newSymbol.trim().toUpperCase();
-    if (sym && !localConfig.watchlist.includes(sym)) {
+    if (sym && !localConfig.watchlist.includes(sym) && NSE_SYMBOLS[sym]) {
       const newWatchlist = [...localConfig.watchlist, sym];
       setLocalConfig({ ...localConfig, watchlist: newWatchlist });
       updateWatchlist(newWatchlist);
@@ -57,6 +91,9 @@ export function ConfigPanel() {
         <CardTitle className="text-sm font-medium flex items-center gap-2">
           <Settings className="h-4 w-4" />
           Configuration
+          <Badge variant="outline" className="text-xs gap-1 ml-auto bg-emerald-500/10 text-emerald-600 border-emerald-500/20">
+            <Radio className="h-3 w-3" /> Live Data
+          </Badge>
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -126,11 +163,14 @@ export function ConfigPanel() {
 
         {/* Watchlist */}
         <div className="space-y-3">
-          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Watchlist</p>
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">
+            NSE Watchlist ({localConfig.watchlist.length} stocks)
+          </p>
           <div className="flex flex-wrap gap-1.5">
             {localConfig.watchlist.map((sym) => (
               <Badge key={sym} variant="secondary" className="text-xs gap-1 pr-1">
                 {sym}
+                <span className="text-muted-foreground hidden sm:inline">({NSE_SYMBOLS[sym]?.split(' ')[0]})</span>
                 <button onClick={() => removeSymbol(sym)} className="hover:text-destructive">
                   <X className="h-3 w-3" />
                 </button>
@@ -139,30 +179,36 @@ export function ConfigPanel() {
           </div>
           <div className="flex gap-2">
             <Input
-              placeholder="Add symbol..."
+              placeholder="Add NSE symbol..."
               value={newSymbol}
               onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
               onKeyDown={(e) => e.key === 'Enter' && addSymbol()}
               className="h-8 text-sm"
             />
-            <Button size="sm" variant="outline" onClick={addSymbol} className="h-8 px-2">
+            <Button size="sm" variant="outline" onClick={addSymbol} className="h-8 px-2" disabled={!NSE_SYMBOLS[newSymbol]}>
               <Plus className="h-3.5 w-3.5" />
             </Button>
           </div>
-          <div className="space-y-1">
-            <p className="text-xs text-muted-foreground">Quick add:</p>
-            <div className="flex flex-wrap gap-1">
-              {AVAILABLE_SYMBOLS.filter(s => !localConfig.watchlist.includes(s)).map((sym) => (
-                <button
-                  key={sym}
-                  onClick={() => addFromAvailable(sym)}
-                  className="text-xs px-2 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
-                >
-                  {sym}
-                </button>
+          <ScrollArea className="max-h-48">
+            <div className="space-y-2">
+              {Object.entries(SYMBOL_CATEGORIES).map(([category, symbols]) => (
+                <div key={category}>
+                  <p className="text-xs text-muted-foreground mb-1">{category}:</p>
+                  <div className="flex flex-wrap gap-1">
+                    {symbols.filter(s => !localConfig.watchlist.includes(s)).map((sym) => (
+                      <button
+                        key={sym}
+                        onClick={() => addFromAvailable(sym)}
+                        className="text-xs px-2 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
+                      >
+                        {sym}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
-          </div>
+          </ScrollArea>
         </div>
 
         <Button onClick={handleSave} className="w-full gap-2" size="sm">

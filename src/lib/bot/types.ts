@@ -110,4 +110,5 @@ export interface BotStateResponse {
   closedTrades: Trade[];
   logs: BotLogEntry[];
   isConnected: boolean;
+  liveDataEnabled: boolean;
 }

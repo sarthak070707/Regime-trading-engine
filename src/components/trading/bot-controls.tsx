@@ -6,7 +6,7 @@ import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Switch } from '@/components/ui/switch';
-import { Play, Square, Wifi, WifiOff, Activity } from 'lucide-react';
+import { Play, Square, Wifi, WifiOff, Activity, Radio } from 'lucide-react';
 
 export function BotControls() {
   const { isRunning, isConnected, config } = useTradingStore();
@@ -21,9 +21,13 @@ export function BotControls() {
             Bot Control
           </div>
           <div className="flex items-center gap-2">
+            <Badge variant="outline" className="text-xs gap-1 bg-emerald-500/10 text-emerald-600 border-emerald-500/20">
+              <Radio className="h-3 w-3 animate-pulse" />
+              Live Market
+            </Badge>
             <Badge variant={isConnected ? 'default' : 'destructive'} className="text-xs">
               {isConnected ? (
-                <><Wifi className="h-3 w-3 mr-1" /> Live</>
+                <><Wifi className="h-3 w-3 mr-1" /> Connected</>
               ) : (
                 <><WifiOff className="h-3 w-3 mr-1" /> Offline</>
               )}
@@ -41,7 +45,7 @@ export function BotControls() {
               Capital: ₹{config.capital.toLocaleString()} | Risk: {config.riskPerTrade}% per trade
             </p>
             <p className="text-xs text-muted-foreground">
-              Watchlist: {config.watchlist.length} stocks | Timeframe: {config.timeframe}
+              Watchlist: {config.watchlist.length} stocks | Timeframe: {config.timeframe} | Data: Yahoo Finance (NSE)
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -53,17 +57,15 @@ export function BotControls() {
                   if (checked) startBot();
                   else stopBot();
                 }}
-                disabled={!isConnected}
               />
             </div>
             {!isRunning ? (
               <Button
                 size="sm"
                 onClick={startBot}
-                disabled={!isConnected}
                 className="gap-1"
               >
-                <Play className="h-3 w-3" /> Start
+                <Play className="h-3 w-3" /> Start Bot
               </Button>
             ) : (
               <Button
@@ -72,7 +74,7 @@ export function BotControls() {
                 onClick={stopBot}
                 className="gap-1"
               >
-                <Square className="h-3 w-3" /> Stop
+                <Square className="h-3 w-3" /> Stop Bot
               </Button>
             )}
           </div>

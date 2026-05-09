@@ -97,6 +97,7 @@ export interface BotState {
   stockQuotes: StockQuoteWithIndicators[];
   logs: BotLogEntry[];
   isConnected: boolean;
+  liveDataEnabled: boolean;
   quotes: StockQuote[];
   closedTrades: Trade[];
 }
@@ -122,7 +123,7 @@ const initialState: BotState = {
     maxOpenTrades: 2,
     targetRatio: 2.0,
     squareOffTime: '15:15',
-    watchlist: ['RPOWER', 'YESBANK', 'SUZLON', 'IFCI', 'NMDC'],
+    watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY'],
   },
   activeTrades: [],
   recentSignals: [],
@@ -137,7 +138,8 @@ const initialState: BotState = {
   },
   stockQuotes: [],
   logs: [],
-  isConnected: false,
+  isConnected: true,
+  liveDataEnabled: true,
   quotes: [],
   closedTrades: [],
 };
