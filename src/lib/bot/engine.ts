@@ -1,7 +1,24 @@
-import { calculateAllIndicators } from './indicators';
-import { runDetailedStrategy, isOppositeSignal, checkExitConditions } from './strategy';
-import { RiskManager } from './risk-manager';
-import { calculateOpeningRange, isSessionTradable, getMarketSession } from './regimeFilter';
+// ============================================================
+// MAIN ENGINE — Orchestrator
+// ============================================================
+// This is the main orchestrator that ties together:
+//   - RegimeEngine  (market quality assessment)
+//   - SignalEngine   (signal generation)
+//   - RiskEngine     (position sizing, risk management)
+//   - ExecutionEngine (trade execution + rejection logging)
+//   - MarketData     (Yahoo Finance data fetching)
+//   - Indicators     (technical indicator calculations)
+//
+// Pipeline: Market Data → Indicators → Regime → Signal → Execute
+//
+// The engine uses globalThis persistence to survive HMR.
+// ============================================================
+
+import { calculateAllIndicators } from './indicators/index';
+import { evaluateRegime, isSessionTradable, getMarketSession, calculateOpeningRange } from './engine/regimeEngine';
+import { generateSignal, checkExitConditions, isOppositeSignal, checkBuyConditions, checkSellConditions } from './engine/signalEngine';
+import { RiskEngine } from './engine/riskEngine';
+import { ExecutionEngine } from './engine/executionEngine';
 import {
   fetchLiveQuotes,
   fetchHistoricalCandles,
@@ -13,7 +30,7 @@ import {
   registerDynamicSymbol,
   clearCandleCache,
 } from './market-data';
-import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult, ExitSignal, SignalType } from './types';
+import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult, ExitSignal, SignalType, TradeRejection } from './types';
 
 // ============================================================
 // Persistent engine state (survives HMR via globalThis)
@@ -22,7 +39,8 @@ import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQu
 interface EngineState {
   isRunning: boolean;
   config: BotConfig;
-  riskManager: RiskManager;
+  riskEngine: RiskEngine;
+  executionEngine: ExecutionEngine;
   stocks: Map<string, StockState>;
   activeTrades: Trade[];
   closedTrades: Trade[];
@@ -35,17 +53,15 @@ interface EngineState {
   liveDataEnabled: boolean;
   lastScanResults: ScanResult[];
   lastScanTime: number;
-  /** Track which symbols are currently being initialized (prevent duplicate init) */
+  /** Track which symbols are currently being initialized */
   initializing: Set<string>;
-  /** Track last trade execution time per stock (for trade cooldown only, NOT signal cooldown) */
-  lastTradeTime: Map<string, number>;
 }
 
-const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE_V4__' as const;
+const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE_V5__' as const;
 
 // Clean up old engines from previous versions
 function cleanupOldEngines() {
-  const oldKeys = ['__INTRADAY_BOT_ENGINE_V2__', '__INTRADAY_BOT_ENGINE_V3__'];
+  const oldKeys = ['__INTRADAY_BOT_ENGINE_V2__', '__INTRADAY_BOT_ENGINE_V3__', '__INTRADAY_BOT_ENGINE_V4__'];
   for (const key of oldKeys) {
     const oldEngine = (globalThis as any)[key];
     if (oldEngine) {
@@ -62,35 +78,32 @@ function cleanupOldEngines() {
 
 const DEFAULT_WATCHLIST = ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY', 'ICICIBANK', 'TCS', 'WIPRO', 'AXISBANK', 'ADANIENT'];
 
-// Trade cooldown: how long before opening a NEW trade for the same stock (5 min)
-const TRADE_COOLDOWN_MS = 5 * 60 * 1000;
+function getDefaultConfig(): BotConfig {
+  return {
+    capital: 10000,
+    riskPerTrade: 1.0,
+    timeframe: '5m',
+    dailyLossLimit: 3.0,
+    maxOpenTrades: 5,
+    targetRatio: 2.0,
+    squareOffTime: '15:15',
+    watchlist: [...DEFAULT_WATCHLIST],
+  };
+}
 
 function getEngine(): EngineState {
   cleanupOldEngines();
 
   if (!(globalThis as any)[GLOBAL_KEY]) {
+    const config = getDefaultConfig();
+    const riskEngine = new RiskEngine(config);
+    const executionEngine = new ExecutionEngine(config, riskEngine);
+
     (globalThis as any)[GLOBAL_KEY] = {
       isRunning: false,
-      config: {
-        capital: 10000,
-        riskPerTrade: 1.0,
-        timeframe: '5m',
-        dailyLossLimit: 3.0,
-        maxOpenTrades: 5,
-        targetRatio: 2.0,
-        squareOffTime: '15:15',
-        watchlist: [...DEFAULT_WATCHLIST],
-      },
-      riskManager: new RiskManager({
-        capital: 10000,
-        riskPerTrade: 1.0,
-        timeframe: '5m',
-        dailyLossLimit: 3.0,
-        maxOpenTrades: 5,
-        targetRatio: 2.0,
-        squareOffTime: '15:15',
-        watchlist: [...DEFAULT_WATCHLIST],
-      }),
+      config,
+      riskEngine,
+      executionEngine,
       stocks: new Map<string, StockState>(),
       activeTrades: [],
       closedTrades: [],
@@ -104,14 +117,27 @@ function getEngine(): EngineState {
       lastScanResults: [],
       lastScanTime: 0,
       initializing: new Set<string>(),
-      lastTradeTime: new Map<string, number>(),
     } satisfies EngineState;
   }
-  // Ensure new fields exist (for engines created before these were added)
+
+  // Ensure new fields exist and class instances are valid
+  // (class instances don't survive HMR — always recreate them)
   const engine = (globalThis as any)[GLOBAL_KEY] as EngineState;
   if (!engine.initializing) engine.initializing = new Set<string>();
-  if (!engine.lastTradeTime) engine.lastTradeTime = new Map<string, number>();
   if (!engine.recentExitSignals) engine.recentExitSignals = [];
+
+  // Always recreate class instances (they lose prototype through globalThis/HMR)
+  const config = engine.config || getDefaultConfig();
+  if (!(engine.riskEngine instanceof RiskEngine)) {
+    engine.riskEngine = new RiskEngine(config);
+  } else {
+    engine.riskEngine.updateConfig(config);
+  }
+  if (!(engine.executionEngine instanceof ExecutionEngine)) {
+    engine.executionEngine = new ExecutionEngine(config, engine.riskEngine);
+  } else {
+    engine.executionEngine.updateConfig(config);
+  }
   // Migrate: if maxOpenTrades is still 2, bump it to 5
   if (engine.config.maxOpenTrades <= 2) engine.config.maxOpenTrades = 5;
   return engine;
@@ -125,9 +151,7 @@ function getMarketStatus(): MarketStatus {
   const now = new Date();
   const istOffset = 5.5 * 60 * 60 * 1000;
   const istTime = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
-  const hours = istTime.getHours();
-  const minutes = istTime.getMinutes();
-  const totalMinutes = hours * 60 + minutes;
+  const totalMinutes = istTime.getHours() * 60 + istTime.getMinutes();
 
   if (totalMinutes < 9 * 60 + 15) return 'PRE_MARKET';
   if (totalMinutes <= 15 * 60 + 30) return 'OPEN';
@@ -213,8 +237,6 @@ async function ensureStockInitialized(symbol: string): Promise<StockState | null
     }
 
     const indicators = calculateAllIndicators(candles);
-
-    // Calculate opening range from today's candles
     const openingRange = calculateOpeningRange(candles);
 
     const state: StockState = {
@@ -372,18 +394,18 @@ function updateOpeningRange(state: StockState) {
   const newRange = calculateOpeningRange(state.candles);
   if (newRange) {
     if (!state.openingRange || !state.openingRange.ready) {
-      // First time getting opening range
       state.openingRange = newRange;
       if (newRange.ready) {
         addLog('INFO', `📏 ${state.symbol} Opening Range: ₹${newRange.low.toFixed(2)} - ₹${newRange.high.toFixed(2)} (range: ₹${newRange.range.toFixed(2)})`);
       }
     }
-    // Keep the opening range — it doesn't change once established
   }
 }
 
 // ============================================================
 // Scan cycle (runs every 15s)
+// ============================================================
+// Pipeline: Market Data → Indicators → Regime → Signal → Execute
 // ============================================================
 
 async function runScanCycleAsync() {
@@ -397,25 +419,24 @@ async function runScanCycleAsync() {
     addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}, Session: ${session}]...`);
   }
 
-  if (engine.riskManager.isSquareOffTime()) {
+  if (engine.riskEngine.isSquareOffTime()) {
     squareOffAllTrades('MARKET_CLOSE');
     addLog('WARN', '⏰ Market closing time reached. All positions squared off.');
     return;
   }
-  if (engine.riskManager.isDailyLossExceeded()) {
+  if (engine.riskEngine.isDailyLossExceeded()) {
     addLog('WARN', '🛑 Daily loss limit exceeded! No new trades.');
     return;
   }
 
-  // Check lunch session — close positions if needed and block new trades
+  // Check lunch session
   if (session === 'LUNCH') {
-    // Log once per scan cycle during lunch
     if (engine.lastScanTime === 0 || Date.now() - engine.lastScanTime > 60000) {
       addLog('INFO', `🍽️ Lunch session (12:00-13:30 IST) — no new trades. Monitoring existing positions.`);
     }
   }
 
-  // First: ensure all watchlist stocks are initialized
+  // Ensure all watchlist stocks are initialized
   const uninitialized = engine.config.watchlist.filter(s => !engine.stocks.has(s));
   if (uninitialized.length > 0) {
     addLog('INFO', `🔄 Initializing ${uninitialized.length} new stocks: ${uninitialized.join(', ')}`);
@@ -490,17 +511,34 @@ async function runScanCycleAsync() {
       // Update opening range
       updateOpeningRange(state);
 
-      // Run strategy with REGIME FILTER
-      // Pipeline: Indicators → Regime Filter → Signal → Trade
-      const result = runDetailedStrategy(
+      // ============================================================
+      // PIPELINE: Indicators → Regime → Signal → Trade
+      // ============================================================
+
+      // Step 1: Quick condition check to determine intended direction
+      // (we need to know the direction before evaluating regime)
+      const buyResult = checkBuyConditions(state.currentPrice, state.indicators, 'signal');
+      const sellResult = checkSellConditions(state.currentPrice, state.indicators, 'signal');
+      const intendedDirection: 'BUY' | 'SELL' = buyResult.conditionsMet >= sellResult.conditionsMet ? 'BUY' : 'SELL';
+
+      // Step 2: REGIME ENGINE — Authoritative market quality check
+      const regimeInfo = evaluateRegime(
+        state.indicators,
+        state.candles,
+        state.currentPrice,
+        intendedDirection,
+        state.openingRange
+      );
+
+      // Step 3: SIGNAL ENGINE — Generate signal (respects regime)
+      const result = generateSignal(
         symbol,
         state.currentPrice,
         state.indicators,
         state.candles,
+        regimeInfo,
         engine.config.targetRatio,
-        state.lastSignal?.signalType || null,
-        0,  // No cooldown on signal display
-        state.openingRange  // Pass opening range for ORB logic
+        state.lastSignal?.signalType || null
       );
 
       // ===== CHECK EXIT CONDITIONS FOR ACTIVE TRADES =====
@@ -515,20 +553,30 @@ async function runScanCycleAsync() {
         );
 
         if (exitSignal) {
-          // Store exit signal for display
           engine.recentExitSignals.unshift(exitSignal);
           if (engine.recentExitSignals.length > 30) engine.recentExitSignals.pop();
           exitSignalCount++;
 
           // Auto-close IMMEDIATE urgency trades
           if (exitSignal.urgency === 'IMMEDIATE') {
-            closeTrade(activeTradeForSymbol, state.currentPrice, exitSignal.exitReason);
+            const closedTrade = engine.executionEngine.closeTrade(activeTradeForSymbol, state.currentPrice, exitSignal.exitReason, addLog);
+            const idx = engine.activeTrades.indexOf(activeTradeForSymbol);
+            if (idx >= 0) engine.activeTrades.splice(idx, 1);
+            engine.closedTrades.unshift(closedTrade);
+            if (engine.closedTrades.length > 100) engine.closedTrades.pop();
             addLog('TRADE', `🚨 AUTO-EXIT ${activeTradeForSymbol.signalType} ${activeTradeForSymbol.stock} | Reason: ${exitSignal.exitReason} | P&L: ₹${exitSignal.pnl}`);
           }
         }
 
-        // Update trailing stop for the trade
-        activeTradeForSymbol.trailingStop = engine.riskManager.calculateTrailingStop(activeTradeForSymbol, state.currentPrice);
+        // Position monitoring (SL/target/trailing stop)
+        const closeReason = engine.executionEngine.monitorTrade(activeTradeForSymbol, state.currentPrice);
+        if (closeReason) {
+          const closedTrade = engine.executionEngine.closeTrade(activeTradeForSymbol, state.currentPrice, closeReason, addLog);
+          const idx = engine.activeTrades.indexOf(activeTradeForSymbol);
+          if (idx >= 0) engine.activeTrades.splice(idx, 1);
+          engine.closedTrades.unshift(closedTrade);
+          if (engine.closedTrades.length > 100) engine.closedTrades.pop();
+        }
       }
 
       scanResults.push({
@@ -536,7 +584,7 @@ async function runScanCycleAsync() {
         exitSignal,
       });
 
-      // Update the stock's current signal (for display)
+      // Update the stock's current signal
       if (result.signal) {
         state.lastSignal = result.signal;
         state.lastSignalTimestamp = Date.now();
@@ -546,30 +594,19 @@ async function runScanCycleAsync() {
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
         newSignalCount++;
 
-        // Only execute TRADE if:
-        // 1. shouldOpenTrade is true (4/6+ conditions met)
-        // 2. Signal is NOT NEUTRAL (regime filter approved)
-        // 3. Session allows trading (not lunch, not opening range)
-        // 4. No existing trade for this stock
+        // Step 4: EXECUTION ENGINE — Try to execute trade
         const signalType = result.signal.signalType;
         const isTradeableSignal = signalType === 'BUY' || signalType === 'SELL';
         const sessionOk = isSessionTradable();
 
         if (result.signal.shouldOpenTrade && isTradeableSignal && sessionOk && !activeTradeForSymbol) {
-          const tradeExecuted = tryExecuteTrade(result.signal);
-          if (tradeExecuted) {
+          const trade = engine.executionEngine.tryExecuteTrade(result.signal, engine.activeTrades, addLog);
+          if (trade) {
+            engine.activeTrades.push(trade);
             newTradeCount++;
-            engine.lastTradeTime.set(symbol, Date.now());
-          }
-        } else if (result.signal.shouldOpenTrade && signalType === 'NEUTRAL') {
-          // NEUTRAL signal with shouldOpenTrade — regime blocked the trade
-          if (newTradeCount === 0) {
-            // Only log if no trades were executed (to reduce noise)
           }
         }
       }
-
-      monitorTradesForStock(symbol, state.currentPrice);
 
     } catch (error) {
       const result: ScanResult = {
@@ -591,7 +628,14 @@ async function runScanCycleAsync() {
     if (!watchlistSet.has(trade.stock)) {
       const state = engine.stocks.get(trade.stock);
       if (state) {
-        monitorTradesForStock(trade.stock, state.currentPrice);
+        const closeReason = engine.executionEngine.monitorTrade(trade, state.currentPrice);
+        if (closeReason) {
+          const closedTrade = engine.executionEngine.closeTrade(trade, state.currentPrice, closeReason, addLog);
+          const idx = engine.activeTrades.indexOf(trade);
+          if (idx >= 0) engine.activeTrades.splice(idx, 1);
+          engine.closedTrades.unshift(closedTrade);
+          if (engine.closedTrades.length > 100) engine.closedTrades.pop();
+        }
       }
     }
   }
@@ -602,22 +646,24 @@ async function runScanCycleAsync() {
 
   // Summary log
   if (newSignalCount > 0 || newTradeCount > 0 || exitSignalCount > 0) {
-    const neutralCount = engine.recentSignals.filter(s => s.signalType === 'NEUTRAL').length;
-    addLog('INFO', `📊 Scan: ${newSignalCount} signal(s), ${newTradeCount} trade(s), ${exitSignalCount} exit(s), ${neutralCount} blocked by regime`);
+    const rejections = engine.executionEngine.getTradeRejections();
+    const recentRejections = rejections.filter(r => Date.now() - r.timestamp < 60000);
+    addLog('INFO', `📊 Scan: ${newSignalCount} signal(s), ${newTradeCount} trade(s), ${exitSignalCount} exit(s), ${recentRejections.length} rejection(s)`);
   }
 
   // Log regime-filtered stocks periodically
-  const lastNearLogTime = (globalThis as any)['__LAST_NEAR_LOG__'] || 0;
+  const lastNearLogTime = (globalThis as any)['__LAST_REGIME_LOG__'] || 0;
   if (Date.now() - lastNearLogTime > 55000) {
-    const neutralResults = scanResults.filter(r => r.signal?.signalType === 'NEUTRAL');
-    if (neutralResults.length > 0) {
-      const blocked = neutralResults.slice(0, 5).map(r => {
-        const blockedFilter = r.regimeInfo?.filters.find(f => !f.passed);
-        return `${r.symbol}(${blockedFilter?.filter || '?'})`;
+    const nonTrendingResults = scanResults.filter(r => r.regimeInfo && r.regimeInfo.regime !== 'TRENDING');
+    if (nonTrendingResults.length > 0) {
+      const blocked = nonTrendingResults.slice(0, 5).map(r => {
+        const regime = r.regimeInfo?.regime || '?';
+        const blocker = r.regimeInfo?.blockingFilter || '?';
+        return `${r.symbol}(${regime}:${blocker})`;
       }).join(', ');
       addLog('INFO', `⛔ Regime blocked: ${blocked}`);
     }
-    (globalThis as any)['__LAST_NEAR_LOG__'] = Date.now();
+    (globalThis as any)['__LAST_REGIME_LOG__'] = Date.now();
   }
 }
 
@@ -628,119 +674,18 @@ function runScanCycle() {
 }
 
 // ============================================================
-// Trade execution — separated from signal generation
+// Square off all trades
 // ============================================================
-
-function tryExecuteTrade(signal: Signal): boolean {
-  const engine = getEngine();
-
-  if (!signal.shouldOpenTrade) {
-    return false;
-  }
-
-  // Block NEUTRAL signals from becoming trades
-  if (signal.signalType === 'NEUTRAL') {
-    addLog('INFO', `⛔ Trade blocked for ${signal.stock} — regime is NEUTRAL`);
-    return false;
-  }
-
-  // Block trades during non-tradable sessions
-  if (!isSessionTradable()) {
-    addLog('INFO', `⛔ Trade blocked for ${signal.stock} — session not tradable (${getMarketSession()})`);
-    return false;
-  }
-
-  // Check trade cooldown (5 min) for this stock
-  const lastTrade = engine.lastTradeTime.get(signal.stock) || 0;
-  if (Date.now() - lastTrade < TRADE_COOLDOWN_MS) {
-    addLog('INFO', `⏳ Trade cooldown active for ${signal.stock} (${Math.ceil((TRADE_COOLDOWN_MS - (Date.now() - lastTrade)) / 1000)}s remaining)`);
-    return false;
-  }
-
-  if (!engine.riskManager.canOpenTrade(engine.activeTrades)) {
-    addLog('WARN', `Max open trades (${engine.config.maxOpenTrades}) reached — skipping ${signal.stock}`);
-    return false;
-  }
-
-  if (engine.riskManager.hasOpenTradeForStock(signal.stock, engine.activeTrades)) {
-    addLog('INFO', `Already have open trade for ${signal.stock}`);
-    return false;
-  }
-
-  if (engine.riskManager.isDailyLossExceeded()) {
-    addLog('WARN', 'Daily loss limit exceeded');
-    return false;
-  }
-
-  // Close opposite trades
-  for (const trade of engine.activeTrades) {
-    if (trade.signalType !== signal.signalType && (signal.signalType === 'BUY' || signal.signalType === 'SELL')) {
-      if (isOppositeSignal(trade.signalType, signal.signalType as 'BUY' | 'SELL')) {
-        closeTrade(trade, trade.entryPrice, 'OPPOSITE_SIGNAL');
-      }
-    }
-  }
-
-  const quantity = engine.riskManager.calculatePositionSize(signal.entryPrice, signal.stopLoss);
-  if (quantity <= 0) {
-    addLog('WARN', `Position size is 0 for ${signal.stock}`);
-    return false;
-  }
-
-  const trade: Trade = {
-    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-    stock: signal.stock, signalType: signal.signalType as 'BUY' | 'SELL',
-    entryPrice: signal.entryPrice, stopLoss: signal.stopLoss, target: signal.target,
-    quantity, status: 'OPEN', entryTime: Date.now(),
-  };
-  engine.activeTrades.push(trade);
-
-  const regimeLabel = signal.regimeInfo?.regime || '?';
-  addLog('TRADE', `📈 OPENED ${trade.signalType} [${signal.signalStrength}] ${trade.quantity} ${trade.stock} @ ₹${trade.entryPrice} | SL: ₹${trade.stopLoss} | TGT: ₹${trade.target} | Regime: ${regimeLabel}`);
-  return true;
-}
-
-function monitorTradesForStock(symbol: string, currentPrice: number) {
-  const engine = getEngine();
-  for (const trade of [...engine.activeTrades]) {
-    if (trade.stock !== symbol) continue;
-    trade.trailingStop = engine.riskManager.calculateTrailingStop(trade, currentPrice);
-    if (engine.riskManager.isStopLossHit(trade, currentPrice)) { closeTrade(trade, currentPrice, 'STOP_LOSS_HIT'); continue; }
-    if (engine.riskManager.isTargetHit(trade, currentPrice)) { closeTrade(trade, currentPrice, 'TARGET_HIT'); continue; }
-    if (engine.riskManager.isTrailingStopHit(trade, currentPrice)) { closeTrade(trade, currentPrice, 'TRAILING_STOP'); continue; }
-  }
-}
-
-function closeTrade(trade: Trade, exitPrice: number, reason: string) {
-  const engine = getEngine();
-  const { pnl, pnlPercent } = engine.riskManager.calculatePnL(trade, exitPrice);
-  trade.status = 'CLOSED';
-  trade.exitPrice = Math.round(exitPrice * 100) / 100;
-  trade.pnl = pnl; trade.pnlPercent = pnlPercent;
-  trade.exitTime = Date.now(); trade.exitReason = reason;
-  const idx = engine.activeTrades.indexOf(trade);
-  if (idx >= 0) engine.activeTrades.splice(idx, 1);
-  engine.closedTrades.unshift(trade);
-  if (engine.closedTrades.length > 100) engine.closedTrades.pop();
-  engine.riskManager.recordTradeResult(pnl);
-
-  // Reset trade cooldown so this stock can open a new trade sooner
-  engine.lastTradeTime.delete(trade.stock);
-
-  // Clean up stale exit signals for this trade
-  engine.recentExitSignals = engine.recentExitSignals.filter(
-    es => es.tradeId !== trade.id
-  );
-
-  const emoji = pnl >= 0 ? '💰' : '💸';
-  addLog('TRADE', `${emoji} CLOSED ${trade.signalType} ${trade.stock} @ ₹${exitPrice} | P&L: ₹${pnl} (${pnlPercent}%) | Reason: ${reason}`);
-}
 
 function squareOffAllTrades(reason: string) {
   const engine = getEngine();
   for (const trade of [...engine.activeTrades]) {
     const state = engine.stocks.get(trade.stock);
-    closeTrade(trade, state?.currentPrice || trade.entryPrice, reason);
+    const closedTrade = engine.executionEngine.closeTrade(trade, state?.currentPrice || trade.entryPrice, reason, addLog);
+    const idx = engine.activeTrades.indexOf(trade);
+    if (idx >= 0) engine.activeTrades.splice(idx, 1);
+    engine.closedTrades.unshift(closedTrade);
+    if (engine.closedTrades.length > 100) engine.closedTrades.pop();
   }
 }
 
@@ -757,7 +702,7 @@ export function startBot(): boolean {
   engine.scanTimer = setInterval(runScanCycle, 15000);
   runPriceTick();
   setTimeout(runScanCycle, 5000);
-  addLog('INFO', '🤖 Bot started with Regime Filter! Pipeline: Indicators → Regime → Signal → Trade');
+  addLog('INFO', '🤖 Bot started with Regime Engine! Pipeline: Data → Indicators → Regime → Signal → Execute');
   return true;
 }
 
@@ -767,7 +712,8 @@ export function stopBot(): boolean {
   engine.isRunning = false;
   if (engine.scanTimer) clearInterval(engine.scanTimer);
   if (engine.tickTimer) clearInterval(engine.tickTimer);
-  engine.scanTimer = null; engine.tickTimer = null;
+  engine.scanTimer = null;
+  engine.tickTimer = null;
   squareOffAllTrades('BOT_STOPPED');
   addLog('INFO', '🛑 Bot stopped. All positions closed.');
   return true;
@@ -781,11 +727,8 @@ export function getBotState() {
   const stockQuotes = Array.from(engine.stocks.entries())
     .filter(([symbol]) => watchlistSet.has(symbol))
     .map(([symbol, s]) => {
-      // Get the most recent signal for this stock
       const lastSignal = engine.recentSignals.find(sig => sig.stock === symbol);
-      // Get active trade for this stock
       const activeTrade = engine.activeTrades.find(t => t.stock === symbol);
-      // Get exit signal for this stock — ONLY if there's an active trade (prevent stale signals)
       const exitSignal = activeTrade
         ? engine.recentExitSignals.find(es => es.stock === symbol && es.tradeId === activeTrade.id)
         : null;
@@ -804,7 +747,6 @@ export function getBotState() {
       };
     });
 
-  // Enrich signals with strength alias
   const recentSignals = engine.recentSignals.slice(0, 20).map(signal => ({
     ...signal,
     strength: signal.signalStrength,
@@ -818,7 +760,7 @@ export function getBotState() {
     activeTrades: [...engine.activeTrades],
     recentSignals,
     recentExitSignals: engine.recentExitSignals.slice(0, 20),
-    dailyStats: engine.riskManager.getDailyStats(),
+    dailyStats: engine.riskEngine.getDailyStats(),
     stockQuotes,
     quotes: [...engine.latestQuotes],
     closedTrades: engine.closedTrades.slice(0, 50),
@@ -829,13 +771,13 @@ export function getBotState() {
     scanResults: engine.lastScanResults,
     lastScanTime: engine.lastScanTime || 0,
     scanCycleSeconds: 15,
+    tradeRejections: engine.executionEngine.getTradeRejections(),
   };
 }
 
 export function updateBotConfig(newConfig: Partial<BotConfig>) {
   const engine = getEngine();
 
-  // If watchlist is being updated, handle it specially
   if (newConfig.watchlist) {
     const oldWatchlist = engine.config.watchlist;
     const newWatchlistSet = new Set(newConfig.watchlist);
@@ -846,11 +788,10 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
     addLog('INFO', `📊 Watchlist update: +${addedSymbols.length} added, -${removedSymbols.length} removed`);
     addLog('INFO', `📊 New watchlist: ${newConfig.watchlist.join(', ')}`);
 
-    // Update config FIRST
     engine.config = { ...engine.config, ...newConfig };
-    engine.riskManager.updateConfig(engine.config);
+    engine.riskEngine.updateConfig(engine.config);
+    engine.executionEngine.updateConfig(engine.config);
 
-    // Clear candle cache for new symbols so they fetch fresh data
     for (const symbol of addedSymbols) {
       clearCandleCache(symbol);
     }
@@ -858,7 +799,6 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
     if (addedSymbols.length > 0) {
       addLog('INFO', `📊 Adding ${addedSymbols.length} new stock(s): ${addedSymbols.join(', ')}`);
       if (engine.isRunning) {
-        // Remove stale state for re-added stocks
         for (const symbol of addedSymbols) {
           if (engine.stocks.has(symbol)) {
             engine.stocks.delete(symbol);
@@ -869,7 +809,6 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
         Promise.allSettled(addedSymbols.map(symbol => ensureStockInitialized(symbol)))
           .then(() => {
             addLog('INFO', `✅ New stocks initialized — regime-filtered signals will appear in next scan cycle`);
-            // Force an immediate scan cycle
             setTimeout(runScanCycle, 2000);
           })
           .catch(() => {
@@ -878,28 +817,29 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
       }
     }
 
-    // Remove stocks no longer in watchlist — close their trades first
     for (const symbol of removedSymbols) {
       const activeTradesForStock = engine.activeTrades.filter(t => t.stock === symbol);
       if (activeTradesForStock.length > 0) {
         for (const trade of activeTradesForStock) {
           const state = engine.stocks.get(trade.stock);
-          closeTrade(trade, state?.currentPrice || trade.entryPrice, 'REMOVED_FROM_WATCHLIST');
+          const closedTrade = engine.executionEngine.closeTrade(trade, state?.currentPrice || trade.entryPrice, 'REMOVED_FROM_WATCHLIST', addLog);
+          const idx = engine.activeTrades.indexOf(trade);
+          if (idx >= 0) engine.activeTrades.splice(idx, 1);
+          engine.closedTrades.unshift(closedTrade);
           addLog('INFO', `Closed trade for ${symbol} (removed from watchlist)`);
         }
       }
       engine.stocks.delete(symbol);
-      engine.lastTradeTime.delete(symbol);
       addLog('INFO', `Removed ${symbol} from scan list`);
     }
 
-    // Filter signals and scan results to current watchlist
     engine.recentSignals = engine.recentSignals.filter(s => newWatchlistSet.has(s.stock));
     engine.recentExitSignals = engine.recentExitSignals.filter(s => newWatchlistSet.has(s.stock));
     engine.lastScanResults = engine.lastScanResults.filter(r => newWatchlistSet.has(r.symbol));
   } else {
     engine.config = { ...engine.config, ...newConfig };
-    engine.riskManager.updateConfig(engine.config);
+    engine.riskEngine.updateConfig(engine.config);
+    engine.executionEngine.updateConfig(engine.config);
     addLog('INFO', 'Configuration updated');
   }
 }
@@ -909,7 +849,10 @@ export function closeTradeById(tradeId: string) {
   const trade = engine.activeTrades.find(t => t.id === tradeId);
   if (trade) {
     const state = engine.stocks.get(trade.stock);
-    closeTrade(trade, state?.currentPrice || trade.entryPrice, 'MANUAL_CLOSE');
+    const closedTrade = engine.executionEngine.closeTrade(trade, state?.currentPrice || trade.entryPrice, 'MANUAL_CLOSE', addLog);
+    const idx = engine.activeTrades.indexOf(trade);
+    if (idx >= 0) engine.activeTrades.splice(idx, 1);
+    engine.closedTrades.unshift(closedTrade);
   }
 }
 
@@ -919,7 +862,7 @@ export function getSymbols() {
 
 export function resetDailyStats() {
   const engine = getEngine();
-  engine.riskManager.resetDaily();
+  engine.riskEngine.resetDaily();
   addLog('INFO', 'Daily stats reset');
 }
 
@@ -948,17 +891,8 @@ export function resetEngine() {
   engine.lastScanTime = 0;
   engine.liveDataEnabled = true;
   engine.initializing.clear();
-  engine.lastTradeTime.clear();
-  engine.config = {
-    capital: 10000,
-    riskPerTrade: 1.0,
-    timeframe: '5m',
-    dailyLossLimit: 3.0,
-    maxOpenTrades: 5,
-    targetRatio: 2.0,
-    squareOffTime: '15:15',
-    watchlist: [...DEFAULT_WATCHLIST],
-  };
-  engine.riskManager = new RiskManager(engine.config);
-  addLog('INFO', '🔄 Engine reset complete. Ready for fresh start with regime filter.');
+  engine.config = getDefaultConfig();
+  engine.riskEngine = new RiskEngine(engine.config);
+  engine.executionEngine = new ExecutionEngine(engine.config, engine.riskEngine);
+  addLog('INFO', '🔄 Engine reset complete. Ready for fresh start with Regime Engine.');
 }

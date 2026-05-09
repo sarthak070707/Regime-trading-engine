@@ -1,4 +1,8 @@
-// Shared types for the trading bot
+// ============================================================
+// SHARED TYPES — Intraday Trading Bot
+// ============================================================
+// Domain-organized: types are the contract between engines
+// ============================================================
 
 export interface Candle {
   timestamp: number;
@@ -30,11 +34,26 @@ export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
 
 // ============================================================
-// REGIME FILTER TYPES
+// REGIME ENGINE TYPES
 // ============================================================
 
-/** The overall market regime for a stock */
-export type RegimeState = 'TRENDING_UP' | 'TRENDING_DOWN' | 'NEUTRAL';
+/**
+ * Market Regime States — describes market QUALITY, not direction.
+ *
+ * TRENDING          — All filters pass, clear directional move
+ * CHOPPY            — ADX too low, sideways garbage
+ * LOW_VOLATILITY    — ATR too low, dead stock
+ * OPENING_VOLATILITY — Before 9:30 IST, chaotic open
+ * LUNCH_SESSION     — 12:00-13:30 IST, momentum dies
+ * OVEREXTENDED      — Price too far from VWAP, chasing
+ */
+export type RegimeState =
+  | 'TRENDING'
+  | 'CHOPPY'
+  | 'LOW_VOLATILITY'
+  | 'OPENING_VOLATILITY'
+  | 'LUNCH_SESSION'
+  | 'OVEREXTENDED';
 
 /** Result of a single regime filter check */
 export interface RegimeFilterResult {
@@ -50,11 +69,11 @@ export interface RegimeFilterResult {
 
 /** Complete regime evaluation for a stock */
 export interface RegimeInfo {
-  /** Overall regime state */
+  /** Overall regime state (market quality) */
   regime: RegimeState;
-  /** Whether the regime allows trading */
+  /** Whether the regime allows trading — AUTHORITATIVE HARD BLOCK */
   canTrade: boolean;
-  /** Individual filter results for debug */
+  /** Individual filter results for debug transparency */
   filters: RegimeFilterResult[];
   /** Opening range for the day */
   openingRange: {
@@ -65,8 +84,12 @@ export interface RegimeInfo {
   } | null;
   /** Current market session */
   session: MarketSession;
+  /** Market quality score (0-100) */
+  qualityScore: number;
   /** Human-readable summary */
   summary: string;
+  /** Which specific filter blocked the trade (null if all passed) */
+  blockingFilter: string | null;
 }
 
 /** Market session within the day */
@@ -80,7 +103,7 @@ export type MarketSession =
   | 'CLOSED';         // After 15:15
 
 // ============================================================
-// SIGNAL TYPES (now includes NEUTRAL)
+// SIGNAL TYPES
 // ============================================================
 
 export type SignalType = 'BUY' | 'SELL' | 'NEUTRAL';
@@ -104,7 +127,7 @@ export interface Signal {
   regimeInfo?: RegimeInfo | null;
 }
 
-export type ExitReason = 
+export type ExitReason =
   | 'STOP_LOSS_HIT'
   | 'TARGET_HIT'
   | 'TRAILING_STOP'
@@ -159,6 +182,10 @@ export interface ScanResult {
   regimeInfo?: RegimeInfo | null;
 }
 
+// ============================================================
+// TRADE TYPES
+// ============================================================
+
 export interface Trade {
   id: string;
   stock: string;
@@ -176,6 +203,47 @@ export interface Trade {
   exitReason?: string;
   trailingStop?: number;
 }
+
+// ============================================================
+// TRADE REJECTION LOGGING
+// ============================================================
+
+export type RejectionReason =
+  | 'REGIME_BLOCKED'
+  | 'SESSION_BLOCKED'
+  | 'ADX_TOO_LOW'
+  | 'ATR_TOO_LOW'
+  | 'CANDLE_BODY_WEAK'
+  | 'VWAP_OVEREXTENDED'
+  | 'ORB_INSIDE_RANGE'
+  | 'COOLDOWN_ACTIVE'
+  | 'MAX_TRADES_REACHED'
+  | 'DAILY_LOSS_EXCEEDED'
+  | 'EXISTING_TRADE'
+  | 'NEUTRAL_SIGNAL'
+  | 'INSUFFICIENT_CONDITIONS'
+  | 'POSITION_SIZE_ZERO';
+
+export interface TradeRejection {
+  id: string;
+  stock: string;
+  intendedDirection: 'BUY' | 'SELL';
+  price: number;
+  reason: RejectionReason;
+  /** Human-readable explanation */
+  description: string;
+  /** Which regime filter blocked it (if any) */
+  blockingFilter: string | null;
+  /** Regime state at time of rejection */
+  regimeState: RegimeState | null;
+  /** Conditions that were met */
+  conditionsMet: number;
+  timestamp: number;
+}
+
+// ============================================================
+// BOT CONFIG & STATE TYPES
+// ============================================================
 
 export interface BotConfig {
   capital: number;
@@ -211,7 +279,7 @@ export interface DailyStats {
 
 export interface BotLogEntry {
   id: string;
-  level: 'INFO' | 'WARN' | 'ERROR' | 'SIGNAL' | 'TRADE';
+  level: 'INFO' | 'WARN' | 'ERROR' | 'SIGNAL' | 'TRADE' | 'REJECTION';
   message: string;
   data?: string;
   timestamp: number;
@@ -244,4 +312,6 @@ export interface BotStateResponse {
   liveDataEnabled: boolean;
   marketStatus: MarketStatus;
   lastScanResults: ScanResult[];
+  /** Trade rejections — shows WHY trades were blocked */
+  tradeRejections: TradeRejection[];
 }

@@ -1,72 +1,89 @@
+# Worklog — IntradayBot Architecture Overhaul
+
 ---
 Task ID: 1
-Agent: main
-Task: Implement EXIT signals for intraday trading bot
+Agent: Main
+Task: Complete architectural overhaul — domain-organized structure with Regime Engine
 
 Work Log:
-- Read all existing files: engine.ts, strategy.ts, types.ts, market-data.ts, risk-manager.ts, trading-store.ts, all UI components
-- Added ExitSignal type and ExitReason union type to types.ts
-- Added checkExitConditions() function to strategy.ts with 9 exit condition checks
-- Updated engine.ts: integrated exit signals, auto-close IMMEDIATE trades, added clearCandleCache
-- Upgraded global key from V2 to V3 with automatic V2 cleanup
-- Fixed watchlist update to clear stale state for re-added stocks
-- Updated trading-store.ts with ExitSignal types and recentExitSignals field
-- Updated ActiveTrades: ExitAlertBanner, risk multiple badge, EXIT TRIGGERS guide
-- Updated LiveSignals: ExitSignalCard, combined entry+exit signals, urgency badges
-- Updated MarketScanner: EXIT NOW/CONSIDER EXIT/MONITOR badges, exit descriptions
-- Updated TradeHistory: exit reason badges, trade duration, color-coded borders
-
-Stage Summary:
-- Complete EXIT signal system with 3 urgency levels (IMMEDIATE/WARNING/WATCH)
-- Auto-exit for IMMEDIATE urgency trades
-- Visual exit recommendations for WARNING and WATCH urgency
-- Fixed dynamic stock initialization with cache clearing
-- All TypeScript and lint checks pass
+- Read and analyzed full codebase (engine.ts, strategy.ts, regimeFilter.ts, indicators.ts, risk-manager.ts, market-scanner.tsx, active-trades.tsx, trading-store.ts, page.tsx)
+- Created new domain-organized directory structure: engine/, indicators/, strategy/, state/
+- Updated types.ts with 6 RegimeState values (TRENDING, CHOPPY, LOW_VOLATILITY, OPENING_VOLATILITY, LUNCH_SESSION, OVEREXTENDED)
+- Added TradeRejection type and RejectionReason enum for trade rejection logging
+- Added qualityScore and blockingFilter fields to RegimeInfo
 
 ---
 Task ID: 2
-Agent: main
-Task: Answer user questions about the bot and fix exit system weaknesses
+Agent: Subagent (full-stack-developer)
+Task: Create indicator module files (ema.ts, adx.ts, atr.ts, vwap.ts, index.ts)
 
 Work Log:
-- Read all key files: engine.ts, strategy.ts, risk-manager.ts, market-data.ts, trading-store.ts, active-trades.tsx, market-scanner.tsx, page.tsx
-- Fixed stale exit signals in getBotState()
-- Fixed recentExitSignals cleanup in closeTrade()
-- Improved trailing stop from 0.5% to 1%
-- Added time-based exit warning to strategy.ts
-- Added breakeven stop suggestion
-- Rewrote active-trades.tsx with comprehensive Exit Strategy Guide
-
-Stage Summary:
-- Exit system was already implemented but now much more visible and informative
-- Fixed data hygiene: no stale exit signals for closed trades
-- Trailing stop widened from 0.5% to 1% (less whipsaw)
-- Time-based exit warnings added (30min and 15min before square-off)
-- Exit Strategy Guide always visible on active trades
+- Created /src/lib/bot/indicators/ema.ts with calculateEMA and calculateRSI
+- Created /src/lib/bot/indicators/adx.ts with calculateADXDMI
+- Created /src/lib/bot/indicators/atr.ts with calculateATR
+- Created /src/lib/bot/indicators/vwap.ts with calculateVWAP and calculateAvgVolume
+- Created /src/lib/bot/indicators/index.ts with re-exports and calculateAllIndicators
+- Removed old indicators.ts to avoid circular import with indicators/ directory
 
 ---
 Task ID: 3
-Agent: main
-Task: Implement Regime Filter System (8 steps from user request)
+Agent: Subagent (full-stack-developer)
+Task: Create regimeEngine.ts with 6 market states
 
 Work Log:
-- Created /src/lib/bot/regimeFilter.ts with 5 filters + master filter + ORB + session logic
-- Updated /src/lib/bot/types.ts: added RegimeState, RegimeInfo, RegimeFilterResult, MarketSession, SignalType (now includes NEUTRAL), ExitReason (added LUNCH_SESSION, REGIME_CHANGE), StockState (added openingRange, tradingDate)
-- Updated /src/lib/bot/indicators.ts: added calculateATR() and calculateVWAP(), both included in calculateAllIndicators()
-- Updated /src/lib/bot/strategy.ts: complete pipeline rewrite (Indicators → Regime Filter → Signal → Trade), NEUTRAL signal when regime blocks, ATR-based stop loss, regime info in signals, lunch session exit condition
-- Updated /src/lib/bot/engine.ts: V4 engine, opening range tracking, ORB calculation per scan cycle, session-aware trade blocking, NEUTRAL signal handling in tryExecuteTrade(), regime info in getBotState()
-- Updated /src/lib/trading-store.ts: added RegimeInfo, RegimeState, MarketSession types, NEUTRAL signal support, ATR/VWAP in Indicators
-- Updated /src/components/trading/market-scanner.tsx: NEUTRAL badge, regime state badge, blocking filter info, ORB display, ATR/VWAP indicators, session badges
-- Updated /src/components/trading/live-signals.tsx: NEUTRAL signal card, regime badge, blocked filter display, session info, exit reason labels
-- Updated /src/components/trading/active-trades.tsx: LUNCH_SESSION and REGIME_CHANGE exit labels
-- Updated /src/app/page.tsx: v3.0 footer with regime filter info
+- Created /src/lib/bot/engine/regimeEngine.ts (~720 lines)
+- Implemented 5 core filters: TIME_SESSION, ADX_TREND, ATR_EXPANSION, CANDLE_BODY, VWAP_DISTANCE
+- Quality score system (0-100) with deductions per failed filter
+- ORB (Opening Range Breakout) logic
+- 6 market quality states replacing old 3-state system
+- Regime is AUTHORITATIVE — hard block if regime fails, strategy NEVER runs
+
+---
+Task ID: 4
+Agent: Subagent (full-stack-developer)
+Task: Create signalEngine.ts
+
+Work Log:
+- Created /src/lib/bot/engine/signalEngine.ts (~757 lines)
+- Separated signal generation from strategy logic
+- If regime blocks → always output NEUTRAL with explanation
+- No forced BUY/SELL when market is unclear
+- 13 exit conditions with urgency levels (IMMEDIATE/WARNING/WATCH)
+- Dual-mode thresholds (signal vs trade)
+
+---
+Task ID: 5
+Agent: Main
+Task: Create riskEngine.ts and executionEngine.ts
+
+Work Log:
+- Created /src/lib/bot/engine/riskEngine.ts — position sizing, SL, trailing stop, daily loss limits, P&L tracking
+- Created /src/lib/bot/engine/executionEngine.ts — trade execution with comprehensive rejection logging
+- Every rejected trade is logged with reason, blocking filter, regime state, conditions met
+- 8 pre-flight checks before trade execution
+
+---
+Task ID: 6
+Agent: Main
+Task: Update main engine.ts and all supporting files
+
+Work Log:
+- Rewrote engine.ts to orchestrate new modules (RegimeEngine → SignalEngine → ExecutionEngine)
+- Pipeline: Market Data → Indicators → Regime → Signal → Execute
+- Fixed circular import issue (indicators.ts vs indicators/ directory)
+- Fixed dynamic import → static import for checkBuyConditions/checkSellConditions
+- Fixed class instance recreation through globalThis/HMR
+- Updated trading-store.ts with new RegimeState values and TradeRejection type
+- Updated market-scanner.tsx with Regime Debug Panel (click any stock's regime badge for full debug modal)
+- Updated page.tsx footer with v4.0 label
+- Created backward-compatible re-exports for old files (strategy.ts, regimeFilter.ts, risk-manager.ts)
+- API returns tradeRejections field for analytics
 
 Stage Summary:
-- 5 Regime Filters: TIME_SESSION, ADX_TREND, ATR_EXPANSION, CANDLE_BODY, VWAP_DISTANCE
-- NEUTRAL signal state (no more forced BUY/SELL)
-- Opening Range Breakout logic (9:15-9:30 range, breakout after 9:30)
-- Market Session Filter (no trading 12:00-13:30 lunch, no trading before 9:30)
-- ATR-based stop loss (1.5x ATR) instead of fixed percentage
-- Regime debug info visible in UI (which filter blocked, current session)
-- Engine upgraded to V4 with automatic V2/V3 cleanup
-- All lint checks pass, dev server running fine
+- Complete domain-organized architecture: engine/, indicators/, strategy/, state/
+- 6 market quality states: TRENDING, CHOPPY, LOW_VOLATILITY, OPENING_VOLATILITY, LUNCH_SESSION, OVEREXTENDED
+- Regime Engine is AUTHORITATIVE — hard block, not reduced confidence
+- Trade rejection logging with 14 rejection reasons
+- Regime Debug Panel in UI (click regime badge for full filter details)
+- Quality Score system (0-100) for each stock
+- Lint passes, API returns correct response with tradeRejections field

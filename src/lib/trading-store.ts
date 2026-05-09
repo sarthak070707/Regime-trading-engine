@@ -1,5 +1,9 @@
 import { create } from 'zustand';
 
+// ============================================================
+// Frontend Types — mirrors backend types from /lib/bot/types.ts
+// ============================================================
+
 export interface StockQuote {
   symbol: string;
   price: number;
@@ -27,7 +31,8 @@ export interface Indicators {
 
 export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
 
-export type RegimeState = 'TRENDING_UP' | 'TRENDING_DOWN' | 'NEUTRAL';
+/** 6 Market Quality States — describes market QUALITY, not direction */
+export type RegimeState = 'TRENDING' | 'CHOPPY' | 'LOW_VOLATILITY' | 'OPENING_VOLATILITY' | 'LUNCH_SESSION' | 'OVEREXTENDED';
 
 export type MarketSession = 'PRE_MARKET' | 'OPENING_RANGE' | 'MORNING' | 'LUNCH' | 'AFTERNOON' | 'CLOSING' | 'CLOSED';
 
@@ -50,10 +55,12 @@ export interface RegimeInfo {
     ready: boolean;
   } | null;
   session: MarketSession;
+  qualityScore: number;
   summary: string;
+  blockingFilter: string | null;
 }
 
-export type ExitReason = 
+export type ExitReason =
   | 'STOP_LOSS_HIT'
   | 'TARGET_HIT'
   | 'TRAILING_STOP'
@@ -152,11 +159,48 @@ export interface DailyStats {
 
 export interface BotLogEntry {
   id: string;
-  level: 'INFO' | 'WARN' | 'ERROR' | 'SIGNAL' | 'TRADE';
+  level: 'INFO' | 'WARN' | 'ERROR' | 'SIGNAL' | 'TRADE' | 'REJECTION';
   message: string;
   data?: string;
   timestamp: number;
 }
+
+// ============================================================
+// TRADE REJECTION — shows WHY trades were blocked
+// ============================================================
+
+export type RejectionReason =
+  | 'REGIME_BLOCKED'
+  | 'SESSION_BLOCKED'
+  | 'ADX_TOO_LOW'
+  | 'ATR_TOO_LOW'
+  | 'CANDLE_BODY_WEAK'
+  | 'VWAP_OVEREXTENDED'
+  | 'ORB_INSIDE_RANGE'
+  | 'COOLDOWN_ACTIVE'
+  | 'MAX_TRADES_REACHED'
+  | 'DAILY_LOSS_EXCEEDED'
+  | 'EXISTING_TRADE'
+  | 'NEUTRAL_SIGNAL'
+  | 'INSUFFICIENT_CONDITIONS'
+  | 'POSITION_SIZE_ZERO';
+
+export interface TradeRejection {
+  id: string;
+  stock: string;
+  intendedDirection: 'BUY' | 'SELL';
+  price: number;
+  reason: RejectionReason;
+  description: string;
+  blockingFilter: string | null;
+  regimeState: RegimeState | null;
+  conditionsMet: number;
+  timestamp: number;
+}
+
+// ============================================================
+// COMPOSITE TYPES
+// ============================================================
 
 export interface StockQuoteWithIndicators {
   symbol: string;
@@ -206,6 +250,8 @@ export interface BotState {
   scanResults: ScanResult[];
   lastScanTime: number;
   scanCycleSeconds: number;
+  /** Trade rejections — shows WHY trades were blocked */
+  tradeRejections: TradeRejection[];
 }
 
 interface TradingStore extends BotState {
@@ -253,6 +299,7 @@ const initialState: BotState = {
   scanResults: [],
   lastScanTime: 0,
   scanCycleSeconds: 15,
+  tradeRejections: [],
 };
 
 export const useTradingStore = create<TradingStore>((set) => ({

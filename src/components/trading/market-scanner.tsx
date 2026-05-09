@@ -4,8 +4,9 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target, LogOut, AlertTriangle, ShieldAlert, Activity } from 'lucide-react';
-import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target, AlertTriangle, ShieldAlert, Activity, Gauge, Filter, X } from 'lucide-react';
+import type { StockQuoteWithIndicators, SignalStrength, RegimeState, RegimeFilterResult, RegimeInfo } from '@/lib/trading-store';
+import { useState } from 'react';
 
 const NSE_NAMES: Record<string, string> = {
   RELIANCE: 'Reliance Industries', SBIN: 'State Bank of India', TATASTEEL: 'Tata Steel',
@@ -22,6 +23,134 @@ const NSE_NAMES: Record<string, string> = {
   BAJAJFINSV: 'Bajaj Finserv', HINDZINC: 'Hindustan Zinc',
 };
 
+// ============================================================
+// REGIME STATE STYLING — 6 states with colors and icons
+// ============================================================
+
+const regimeConfig: Record<RegimeState, { label: string; color: string; bg: string; icon: string; description: string }> = {
+  TRENDING: { label: 'TRENDING', color: 'text-emerald-600', bg: 'bg-emerald-500/15 border-emerald-500/30', icon: '📈', description: 'All filters pass — trade allowed' },
+  CHOPPY: { label: 'CHOPPY', color: 'text-amber-600', bg: 'bg-amber-500/15 border-amber-500/30', icon: '〰️', description: 'ADX low or weak candles — sideways' },
+  LOW_VOLATILITY: { label: 'LOW VOL', color: 'text-slate-500', bg: 'bg-slate-500/15 border-slate-500/30', icon: '😴', description: 'ATR too low — dead stock' },
+  OPENING_VOLATILITY: { label: 'OPENING', color: 'text-orange-600', bg: 'bg-orange-500/15 border-orange-500/30', icon: '⚡', description: 'Before 9:30 IST — chaotic open' },
+  LUNCH_SESSION: { label: 'LUNCH', color: 'text-purple-600', bg: 'bg-purple-500/15 border-purple-500/30', icon: '🍽️', description: '12:00-13:30 IST — no momentum' },
+  OVEREXTENDED: { label: 'OVEREXT', color: 'text-red-600', bg: 'bg-red-500/15 border-red-500/30', icon: '🚀', description: 'Too far from VWAP — chasing' },
+};
+
+// ============================================================
+// REGIME DEBUG PANEL — Full transparency for each stock
+// ============================================================
+
+function RegimeDebugPanel({ regimeInfo, onClose }: { regimeInfo: RegimeInfo; onClose: () => void }) {
+  if (!regimeInfo) return null;
+
+  const config = regimeConfig[regimeInfo.regime] || regimeConfig.CHOPPY;
+
+  return (
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm" onClick={onClose}>
+      <div className="bg-card border border-border rounded-lg shadow-xl max-w-md w-full mx-4 p-4" onClick={e => e.stopPropagation()}>
+        <div className="flex items-center justify-between mb-3">
+          <div className="flex items-center gap-2">
+            <Filter className="h-4 w-4 text-muted-foreground" />
+            <span className="font-semibold text-sm">Regime Debug</span>
+          </div>
+          <button onClick={onClose} className="p-1 hover:bg-muted rounded-md">
+            <X className="h-4 w-4" />
+          </button>
+        </div>
+
+        {/* Regime State Header */}
+        <div className={`p-3 rounded-md border mb-3 ${config.bg}`}>
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-2">
+              <span className="text-lg">{config.icon}</span>
+              <div>
+                <span className={`font-bold text-sm ${config.color}`}>{config.label}</span>
+                <p className="text-[11px] text-muted-foreground">{config.description}</p>
+              </div>
+            </div>
+            <div className="text-right">
+              <div className="flex items-center gap-1">
+                <Gauge className="h-3 w-3 text-muted-foreground" />
+                <span className={`font-mono font-bold text-sm ${regimeInfo.qualityScore >= 70 ? 'text-emerald-600' : regimeInfo.qualityScore >= 40 ? 'text-amber-600' : 'text-red-500'}`}>
+                  {regimeInfo.qualityScore}
+                </span>
+              </div>
+              <span className="text-[9px] text-muted-foreground">quality score</span>
+            </div>
+          </div>
+          {regimeInfo.summary && (
+            <p className="text-[11px] mt-2 text-muted-foreground border-t border-border/30 pt-2">{regimeInfo.summary}</p>
+          )}
+        </div>
+
+        {/* Filter Status Grid */}
+        <div className="space-y-1.5 mb-3">
+          <div className="flex items-center gap-1 mb-1">
+            <Activity className="h-3 w-3 text-muted-foreground" />
+            <span className="text-[11px] font-semibold text-muted-foreground uppercase tracking-wide">Filter Status</span>
+          </div>
+          {regimeInfo.filters.map((filter) => (
+            <FilterStatusRow key={filter.filter} filter={filter} />
+          ))}
+        </div>
+
+        {/* Session & ORB Info */}
+        <div className="grid grid-cols-2 gap-2 text-[11px]">
+          <div className="p-2 rounded-md bg-muted/50">
+            <span className="text-muted-foreground">Session</span>
+            <p className="font-medium">{regimeInfo.session.replace('_', ' ')}</p>
+          </div>
+          <div className="p-2 rounded-md bg-muted/50">
+            <span className="text-muted-foreground">Can Trade</span>
+            <p className={`font-medium ${regimeInfo.canTrade ? 'text-emerald-600' : 'text-red-500'}`}>
+              {regimeInfo.canTrade ? '✅ YES' : `⛔ NO (${regimeInfo.blockingFilter})`}
+            </p>
+          </div>
+          {regimeInfo.openingRange && regimeInfo.openingRange.ready && (
+            <div className="col-span-2 p-2 rounded-md bg-muted/50">
+              <span className="text-muted-foreground">Opening Range</span>
+              <p className="font-mono font-medium">₹{regimeInfo.openingRange.low.toFixed(2)} — ₹{regimeInfo.openingRange.high.toFixed(2)} (range: ₹{regimeInfo.openingRange.range.toFixed(2)})</p>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function FilterStatusRow({ filter }: { filter: RegimeFilterResult }) {
+  const filterLabels: Record<string, string> = {
+    TIME_SESSION: '🕐 Time/Session',
+    ADX_TREND: '📊 ADX Trend',
+    ATR_EXPANSION: '📉 ATR Expansion',
+    CANDLE_BODY: '🕯️ Candle Body',
+    VWAP_DISTANCE: '📏 VWAP Distance',
+    ORB: '🔓 Opening Range',
+  };
+
+  return (
+    <div className={`flex items-center gap-2 p-1.5 rounded-md text-[11px] ${filter.passed ? 'bg-emerald-500/5' : 'bg-red-500/5'}`}>
+      <span className={`w-4 h-4 rounded-full flex items-center justify-center text-[9px] font-bold shrink-0 ${filter.passed ? 'bg-emerald-500/20 text-emerald-600' : 'bg-red-500/20 text-red-500'}`}>
+        {filter.passed ? '✓' : '✗'}
+      </span>
+      <span className="font-medium min-w-[100px]">{filterLabels[filter.filter] || filter.filter}</span>
+      {filter.value !== undefined && (
+        <span className="font-mono text-muted-foreground">
+          {filter.value.toFixed(filter.value > 10 ? 1 : 2)}
+        </span>
+      )}
+      {filter.threshold !== undefined && filter.value !== undefined && (
+        <span className="text-muted-foreground">
+          ({filter.value >= filter.threshold ? '≥' : '<'} {filter.threshold})
+        </span>
+      )}
+      <span className={`flex-1 text-right ${filter.passed ? 'text-emerald-600' : 'text-red-500'}`}>
+        {filter.passed ? 'PASS' : 'FAIL'}
+      </span>
+    </div>
+  );
+}
+
 function SparklineSVG({ data, positive }: { data: number[]; positive: boolean }) {
   if (data.length < 2) return null;
   const min = Math.min(...data);
@@ -36,17 +165,8 @@ function SparklineSVG({ data, positive }: { data: number[]; positive: boolean })
 
   return (
     <svg width={w} height={h} className="shrink-0">
-      <polygon
-        points={areaPoints}
-        fill={positive ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)'}
-      />
-      <polyline
-        points={points}
-        fill="none"
-        stroke={positive ? '#10b981' : '#ef4444'}
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-      />
+      <polygon points={areaPoints} fill={positive ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)'} />
+      <polyline points={points} fill="none" stroke={positive ? '#10b981' : '#ef4444'} strokeWidth="1.5" strokeLinejoin="round" />
     </svg>
   );
 }
@@ -98,6 +218,7 @@ const strengthConfig: Record<SignalStrength, { label: string; color: string; bg:
 
 function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const { quotes, recentSignals, scanResults, activeTrades, recentExitSignals } = useTradingStore();
+  const [showRegimeDebug, setShowRegimeDebug] = useState(false);
   const quote = quotes.find(q => q.symbol === stock.symbol);
   const name = NSE_NAMES[stock.symbol] || stock.symbol;
   const isPositive = quote ? quote.change >= 0 : true;
@@ -110,11 +231,6 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   // Regime info from stock or signal
   const regimeInfo = stock.regimeInfo ?? signal?.regimeInfo ?? null;
   const openingRange = stock.openingRange ?? regimeInfo?.openingRange ?? null;
-
-  // Blocking filter: first filter that didn't pass when regime is NEUTRAL
-  const blockingFilter = regimeInfo && regimeInfo.regime === 'NEUTRAL'
-    ? regimeInfo.filters.find(f => !f.passed) ?? null
-    : null;
 
   // Check if there's an active trade for this stock
   const hasActiveTrade = activeTrades.some(t => t.stock === stock.symbol);
@@ -131,294 +247,325 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const recentCloses = stock.recentCloses;
   const maxConditions = Math.max(buyConditionsMet, sellConditionsMet);
 
-  // Regime badge styling
-  const regimeBadgeStyle = regimeInfo
-    ? regimeInfo.regime === 'TRENDING_UP'
-      ? 'bg-emerald-500/15 text-emerald-600 border-emerald-500/30'
-      : regimeInfo.regime === 'TRENDING_DOWN'
-        ? 'bg-red-500/15 text-red-600 border-red-500/30'
-        : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
-    : '';
-
-  // Session badge
-  const sessionLabel = regimeInfo?.session === 'LUNCH'
-    ? '🍽️ LUNCH'
-    : regimeInfo?.session === 'OPENING_RANGE'
-      ? '⏳ ORB'
-      : null;
+  // Regime badge — 6 states
+  const regimeState = regimeInfo?.regime || null;
+  const regimeStyle = regimeState ? regimeConfig[regimeState]?.bg || '' : '';
+  const regimeLabel = regimeState ? regimeConfig[regimeState]?.label || regimeState : '';
+  const regimeIcon = regimeState ? regimeConfig[regimeState]?.icon || '' : '';
 
   return (
-    <div className={`p-3 rounded-lg border transition-colors ${
-      exitSignal?.urgency === 'IMMEDIATE'
-        ? 'border-red-500/40 bg-red-500/5 ring-1 ring-red-500/20'
-        : exitSignal?.urgency === 'WARNING'
-          ? 'border-amber-500/30 bg-amber-500/5'
-          : hasActiveTrade
-            ? signalType === 'BUY'
-              ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
-              : signalType === 'SELL'
-                ? 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
-                : 'border-amber-500/30 bg-amber-500/5 ring-1 ring-amber-500/20'
-            : signalType
+    <>
+      <div className={`p-3 rounded-lg border transition-colors cursor-pointer ${
+        exitSignal?.urgency === 'IMMEDIATE'
+          ? 'border-red-500/40 bg-red-500/5 ring-1 ring-red-500/20'
+          : exitSignal?.urgency === 'WARNING'
+            ? 'border-amber-500/30 bg-amber-500/5'
+            : hasActiveTrade
               ? signalType === 'BUY'
-                ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
+                ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
                 : signalType === 'SELL'
-                  ? 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
-                  : 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
-              : maxConditions >= 3
-                ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
-                : 'border-border/50 bg-card hover:border-border'
-    }`}>
-      {/* Header: Name + Price + Change */}
-      <div className="flex items-start justify-between mb-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5 flex-wrap">
-            <span className="font-semibold text-sm">{stock.symbol}</span>
-            {signalType && (
-              <Badge
-                variant={signalType === 'BUY' ? 'default' : signalType === 'SELL' ? 'destructive' : 'outline'}
-                className={`text-[10px] px-1.5 py-0 h-4 ${
-                  signalType === 'BUY' ? 'bg-emerald-600' : signalType === 'SELL' ? 'bg-red-600' : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
-                }`}
-              >
-                {signalType}
-              </Badge>
-            )}
-            {/* Regime State badge */}
-            {regimeInfo && (
-              <Badge
-                variant="outline"
-                className={`text-[9px] px-1.5 py-0 h-4 ${regimeBadgeStyle}`}
-              >
-                <Activity className="h-2.5 w-2.5 mr-0.5" />
-                {regimeInfo.regime.replace('_', ' ')}
-              </Badge>
-            )}
-            {/* Session badge */}
-            {sessionLabel && (
-              <Badge
-                variant="outline"
-                className="text-[9px] px-1.5 py-0 h-4 bg-muted/50 text-muted-foreground border-border/50"
-              >
-                {sessionLabel}
-              </Badge>
-            )}
-            {/* TRADE or WATCH badge */}
-            {signalType && !exitSignal && (
-              <Badge
-                variant="outline"
-                className={`text-[10px] px-1.5 py-0 h-4 ${
-                  hasActiveTrade
-                    ? 'bg-sky-500/15 text-sky-600 border-sky-500/30'
-                    : shouldOpenTrade
-                      ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
-                      : 'bg-muted/50 text-muted-foreground border-border/50'
-                }`}
-              >
-                {hasActiveTrade ? (
-                  <><Target className="h-2.5 w-2.5 mr-0.5" /> IN TRADE</>
-                ) : shouldOpenTrade ? (
-                  <><Zap className="h-2.5 w-2.5 mr-0.5" /> TRADE</>
-                ) : (
-                  <><Eye className="h-2.5 w-2.5 mr-0.5" /> WATCH</>
-                )}
-              </Badge>
-            )}
-            {/* EXIT ALERT badge */}
-            {exitSignal && (
-              <Badge
-                variant={exitSignal.urgency === 'IMMEDIATE' ? 'destructive' : 'outline'}
-                className={`text-[10px] px-1.5 py-0 h-4 ${
-                  exitSignal.urgency === 'IMMEDIATE'
-                    ? 'animate-pulse'
-                    : exitSignal.urgency === 'WARNING'
-                      ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
-                      : 'bg-sky-500/15 text-sky-600 border-sky-500/30'
-                }`}
-              >
-                {exitSignal.urgency === 'IMMEDIATE' ? (
-                  <><AlertTriangle className="h-2.5 w-2.5 mr-0.5" /> EXIT NOW</>
-                ) : exitSignal.urgency === 'WARNING' ? (
-                  <><ShieldAlert className="h-2.5 w-2.5 mr-0.5" /> CONSIDER EXIT</>
-                ) : (
-                  <><Eye className="h-2.5 w-2.5 mr-0.5" /> MONITOR</>
-                )}
-              </Badge>
-            )}
-          </div>
-          <p className="text-[11px] text-muted-foreground truncate">{name}</p>
-        </div>
-        {quote && (
-          <div className="text-right shrink-0 ml-2">
-            <p className="font-mono font-bold text-base leading-tight">₹{quote.price.toFixed(2)}</p>
-            <div className={`flex items-center gap-0.5 text-xs font-medium ${isPositive ? 'text-emerald-600' : 'text-red-500'}`}>
-              {isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
-              <span>{isPositive ? '+' : ''}{quote.changePercent.toFixed(2)}%</span>
+                  ? 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
+                  : 'border-amber-500/30 bg-amber-500/5 ring-1 ring-amber-500/20'
+              : signalType
+                ? signalType === 'BUY'
+                  ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
+                  : signalType === 'SELL'
+                    ? 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
+                    : 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+                : maxConditions >= 3
+                  ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+                  : 'border-border/50 bg-card hover:border-border'
+      }`}>
+        {/* Header: Name + Price + Change */}
+        <div className="flex items-start justify-between mb-2">
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              <span className="font-semibold text-sm">{stock.symbol}</span>
+              {signalType && (
+                <Badge
+                  variant={signalType === 'BUY' ? 'default' : signalType === 'SELL' ? 'destructive' : 'outline'}
+                  className={`text-[10px] px-1.5 py-0 h-4 ${
+                    signalType === 'BUY' ? 'bg-emerald-600' : signalType === 'SELL' ? 'bg-red-600' : 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                  }`}
+                >
+                  {signalType}
+                </Badge>
+              )}
+              {/* Regime State badge — clickable for debug */}
+              {regimeState && (
+                <Badge
+                  variant="outline"
+                  className={`text-[9px] px-1.5 py-0 h-4 cursor-pointer hover:opacity-80 ${regimeStyle}`}
+                  onClick={() => setShowRegimeDebug(true)}
+                  title="Click for regime debug info"
+                >
+                  <Activity className="h-2.5 w-2.5 mr-0.5" />
+                  {regimeIcon} {regimeLabel}
+                </Badge>
+              )}
+              {/* Quality Score badge */}
+              {regimeInfo && (
+                <Badge
+                  variant="outline"
+                  className={`text-[9px] px-1.5 py-0 h-4 cursor-pointer hover:opacity-80 ${
+                    regimeInfo.qualityScore >= 70 ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20' :
+                    regimeInfo.qualityScore >= 40 ? 'bg-amber-500/10 text-amber-600 border-amber-500/20' :
+                    'bg-red-500/10 text-red-500 border-red-500/20'
+                  }`}
+                  onClick={() => setShowRegimeDebug(true)}
+                  title={`Quality Score: ${regimeInfo.qualityScore}/100`}
+                >
+                  <Gauge className="h-2.5 w-2.5 mr-0.5" />
+                  {regimeInfo.qualityScore}
+                </Badge>
+              )}
+              {/* TRADE or WATCH badge */}
+              {signalType && !exitSignal && (
+                <Badge
+                  variant="outline"
+                  className={`text-[10px] px-1.5 py-0 h-4 ${
+                    hasActiveTrade
+                      ? 'bg-sky-500/15 text-sky-600 border-sky-500/30'
+                      : shouldOpenTrade
+                        ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                        : 'bg-muted/50 text-muted-foreground border-border/50'
+                  }`}
+                >
+                  {hasActiveTrade ? (
+                    <><Target className="h-2.5 w-2.5 mr-0.5" /> IN TRADE</>
+                  ) : shouldOpenTrade ? (
+                    <><Zap className="h-2.5 w-2.5 mr-0.5" /> TRADE</>
+                  ) : (
+                    <><Eye className="h-2.5 w-2.5 mr-0.5" /> WATCH</>
+                  )}
+                </Badge>
+              )}
+              {/* EXIT ALERT badge */}
+              {exitSignal && (
+                <Badge
+                  variant={exitSignal.urgency === 'IMMEDIATE' ? 'destructive' : 'outline'}
+                  className={`text-[10px] px-1.5 py-0 h-4 ${
+                    exitSignal.urgency === 'IMMEDIATE'
+                      ? 'animate-pulse'
+                      : exitSignal.urgency === 'WARNING'
+                        ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                        : 'bg-sky-500/15 text-sky-600 border-sky-500/30'
+                  }`}
+                >
+                  {exitSignal.urgency === 'IMMEDIATE' ? (
+                    <><AlertTriangle className="h-2.5 w-2.5 mr-0.5" /> EXIT NOW</>
+                  ) : exitSignal.urgency === 'WARNING' ? (
+                    <><ShieldAlert className="h-2.5 w-2.5 mr-0.5" /> CONSIDER EXIT</>
+                  ) : (
+                    <><Eye className="h-2.5 w-2.5 mr-0.5" /> MONITOR</>
+                  )}
+                </Badge>
+              )}
             </div>
+            <p className="text-[11px] text-muted-foreground truncate">{name}</p>
+          </div>
+          {quote && (
+            <div className="text-right shrink-0 ml-2">
+              <p className="font-mono font-bold text-base leading-tight">₹{quote.price.toFixed(2)}</p>
+              <div className={`flex items-center gap-0.5 text-xs font-medium ${isPositive ? 'text-emerald-600' : 'text-red-500'}`}>
+                {isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
+                <span>{isPositive ? '+' : ''}{quote.changePercent.toFixed(2)}%</span>
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sparkline + RSI Gauge Row */}
+        {stock.indicators && (
+          <div className="flex items-center justify-between mb-2">
+            <div className="flex-1 min-w-0">
+              {recentCloses && recentCloses.length >= 2 ? (
+                <SparklineSVG data={recentCloses.slice(-20)} positive={isPositive} />
+              ) : (
+                <div className="h-7 flex items-center text-[10px] text-muted-foreground">No chart data</div>
+              )}
+            </div>
+            <div className="shrink-0 ml-2">
+              <RSIArcGauge value={stock.indicators.rsi} />
+            </div>
+          </div>
+        )}
+
+        {/* Indicators */}
+        {stock.indicators ? (
+          <div className="space-y-1.5">
+            {/* Signal Strength Badge */}
+            {signalStrength && signalType && (
+              <div className="flex items-center gap-1.5">
+                <Zap className="h-3 w-3 text-amber-500" />
+                <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${strengthConfig[signalStrength].bg} ${strengthConfig[signalStrength].color}`}>
+                  {strengthConfig[signalStrength].label}
+                </Badge>
+              </div>
+            )}
+
+            {/* Blocking filter info */}
+            {regimeInfo && !regimeInfo.canTrade && regimeInfo.blockingFilter && (
+              <div className="text-[10px] text-red-500/80 font-medium">
+                ⛔ {regimeInfo.blockingFilter} blocked (score: {regimeInfo.qualityScore})
+              </div>
+            )}
+
+            {/* Key Indicators */}
+            <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">EMA9</span>
+                <span className={`font-mono font-medium ${stock.indicators.ema9 > stock.indicators.ema20 ? 'text-emerald-600' : 'text-red-500'}`}>
+                  ₹{stock.indicators.ema9.toFixed(1)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">EMA20</span>
+                <span className="font-mono font-medium">₹{stock.indicators.ema20.toFixed(1)}</span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">ADX</span>
+                <span className={`font-mono font-medium ${stock.indicators.adx >= 20 ? 'text-emerald-600' : stock.indicators.adx >= 15 ? 'text-amber-600' : 'text-red-500'}`}>
+                  {stock.indicators.adx.toFixed(1)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">+DI/-DI</span>
+                <span className={`font-mono font-medium ${stock.indicators.plusDI > stock.indicators.minusDI ? 'text-emerald-600' : 'text-red-500'}`}>
+                  {stock.indicators.plusDI.toFixed(0)}/{stock.indicators.minusDI.toFixed(0)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">ATR</span>
+                <span className={`font-mono font-medium ${
+                  stock.indicators.atr / stock.indicators.vwap * 100 >= 0.3 ? 'text-emerald-600' : 'text-muted-foreground'
+                }`}>
+                  {stock.indicators.atr.toFixed(2)}
+                </span>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-muted-foreground">VWAP</span>
+                <span className="font-mono font-medium">
+                  ₹{stock.indicators.vwap.toFixed(1)}
+                </span>
+              </div>
+            </div>
+
+            {/* Opening Range */}
+            {openingRange && openingRange.ready && (
+              <div className="text-[10px] text-muted-foreground font-mono">
+                ORB: ₹{openingRange.low.toFixed(1)}–₹{openingRange.high.toFixed(1)}
+              </div>
+            )}
+
+            {/* Regime Filter Quick Status — click for details */}
+            {regimeInfo && regimeInfo.filters.length > 0 && (
+              <div
+                className="flex items-center gap-1 cursor-pointer hover:opacity-80 pt-1 border-t border-border/20"
+                onClick={() => setShowRegimeDebug(true)}
+                title="Click for full regime debug info"
+              >
+                {regimeInfo.filters.map(f => (
+                  <div
+                    key={f.filter}
+                    className={`w-4 h-1.5 rounded-full ${f.passed ? 'bg-emerald-500' : 'bg-red-500'}`}
+                    title={`${f.filter}: ${f.passed ? 'PASS' : 'FAIL'} — ${f.reason}`}
+                  />
+                ))}
+                <span className="text-[9px] text-muted-foreground ml-1">
+                  {regimeInfo.filters.filter(f => f.passed).length}/{regimeInfo.filters.length} pass
+                </span>
+              </div>
+            )}
+
+            {/* Volume Bar */}
+            <div className="pt-1 border-t border-border/30">
+              <div className="flex items-center justify-between mb-0.5">
+                <span className="text-[10px] text-muted-foreground">Volume vs Avg</span>
+                {stock.indicators.volumeSpike && (
+                  <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20">Spike</Badge>
+                )}
+              </div>
+              <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
+            </div>
+
+            {/* Exit Signal Description */}
+            {exitSignal && (
+              <div className={`p-2 rounded-md border text-[11px] ${
+                exitSignal.urgency === 'IMMEDIATE'
+                  ? 'bg-red-500/10 border-red-500/30 text-red-700'
+                  : exitSignal.urgency === 'WARNING'
+                    ? 'bg-amber-500/10 border-amber-500/30 text-amber-700'
+                    : 'bg-sky-500/10 border-sky-500/30 text-sky-700'
+              }`}>
+                <div className="flex items-center gap-1 font-medium mb-0.5">
+                  {exitSignal.urgency === 'IMMEDIATE' ? <AlertTriangle className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                  Exit: {exitSignal.exitReason.replace(/_/g, ' ')}
+                </div>
+                <p className="text-[10px] opacity-80">{exitSignal.exitDescription.split(' | ')[0]}</p>
+              </div>
+            )}
+
+            {/* Signal Readiness Bars */}
+            {(buyConditionsMet > 0 || sellConditionsMet > 0) ? (
+              <div className="pt-1 border-t border-border/30 space-y-1">
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-emerald-600 w-7">BUY</span>
+                  <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${buyConditionsMet >= 4 ? 'bg-emerald-500' : buyConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                      style={{ width: `${(buyConditionsMet / 6) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{buyConditionsMet}/6</span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-[10px] text-red-500 w-7">SELL</span>
+                  <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-500 ${sellConditionsMet >= 4 ? 'bg-red-500' : sellConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                      style={{ width: `${(sellConditionsMet / 6) * 100}%` }}
+                    />
+                  </div>
+                  <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{sellConditionsMet}/6</span>
+                </div>
+                {/* Scan reason */}
+                {scanReason && (
+                  <p className="text-[10px] text-muted-foreground truncate pt-0.5" title={scanReason}>
+                    {scanReason}
+                  </p>
+                )}
+              </div>
+            ) : null}
+          </div>
+        ) : (
+          <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
+            <Radio className="h-3 w-3 animate-pulse" />
+            Loading live data...
           </div>
         )}
       </div>
 
-      {/* Sparkline + RSI Gauge Row */}
-      {stock.indicators && (
-        <div className="flex items-center justify-between mb-2">
-          <div className="flex-1 min-w-0">
-            {recentCloses && recentCloses.length >= 2 ? (
-              <SparklineSVG data={recentCloses.slice(-20)} positive={isPositive} />
-            ) : (
-              <div className="h-7 flex items-center text-[10px] text-muted-foreground">No chart data</div>
-            )}
-          </div>
-          <div className="shrink-0 ml-2">
-            <RSIArcGauge value={stock.indicators.rsi} />
-          </div>
-        </div>
+      {/* Regime Debug Panel Modal */}
+      {showRegimeDebug && regimeInfo && (
+        <RegimeDebugPanel regimeInfo={regimeInfo} onClose={() => setShowRegimeDebug(false)} />
       )}
-
-      {/* Indicators */}
-      {stock.indicators ? (
-        <div className="space-y-1.5">
-          {/* Signal Strength Badge */}
-          {signalStrength && signalType && (
-            <div className="flex items-center gap-1.5">
-              <Zap className="h-3 w-3 text-amber-500" />
-              <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${strengthConfig[signalStrength].bg} ${strengthConfig[signalStrength].color}`}>
-                {strengthConfig[signalStrength].label}
-              </Badge>
-            </div>
-          )}
-
-          {/* Blocking filter info */}
-          {blockingFilter && (
-            <div className="text-[10px] text-red-500/80 font-medium">
-              ⛔ {blockingFilter.filter} blocked
-            </div>
-          )}
-
-          {/* Key Indicators */}
-          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">EMA9</span>
-              <span className={`font-mono font-medium ${stock.indicators.ema9 > stock.indicators.ema20 ? 'text-emerald-600' : 'text-red-500'}`}>
-                ₹{stock.indicators.ema9.toFixed(1)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">EMA20</span>
-              <span className="font-mono font-medium">₹{stock.indicators.ema20.toFixed(1)}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">ADX</span>
-              <span className={`font-mono font-medium ${stock.indicators.adx >= 15 ? 'text-emerald-600' : 'text-muted-foreground'}`}>
-                {stock.indicators.adx.toFixed(1)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">+DI/-DI</span>
-              <span className={`font-mono font-medium ${stock.indicators.plusDI > stock.indicators.minusDI ? 'text-emerald-600' : 'text-red-500'}`}>
-                {stock.indicators.plusDI.toFixed(0)}/{stock.indicators.minusDI.toFixed(0)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">ATR</span>
-              <span className="font-mono font-medium text-muted-foreground">
-                {stock.indicators.atr.toFixed(2)}
-              </span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-muted-foreground">VWAP</span>
-              <span className="font-mono font-medium">
-                ₹{stock.indicators.vwap.toFixed(1)}
-              </span>
-            </div>
-          </div>
-
-          {/* Opening Range */}
-          {openingRange && openingRange.ready && (
-            <div className="text-[10px] text-muted-foreground font-mono">
-              ORB: ₹{openingRange.low.toFixed(1)}–₹{openingRange.high.toFixed(1)}
-            </div>
-          )}
-
-          {/* Volume Bar */}
-          <div className="pt-1 border-t border-border/30">
-            <div className="flex items-center justify-between mb-0.5">
-              <span className="text-[10px] text-muted-foreground">Volume vs Avg</span>
-              {stock.indicators.volumeSpike && (
-                <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20">Spike</Badge>
-              )}
-            </div>
-            <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
-          </div>
-
-          {/* Exit Signal Description */}
-          {exitSignal && (
-            <div className={`p-2 rounded-md border text-[11px] ${
-              exitSignal.urgency === 'IMMEDIATE'
-                ? 'bg-red-500/10 border-red-500/30 text-red-700'
-                : exitSignal.urgency === 'WARNING'
-                  ? 'bg-amber-500/10 border-amber-500/30 text-amber-700'
-                  : 'bg-sky-500/10 border-sky-500/30 text-sky-700'
-            }`}>
-              <div className="flex items-center gap-1 font-medium mb-0.5">
-                {exitSignal.urgency === 'IMMEDIATE' ? <AlertTriangle className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
-                Exit: {exitSignal.exitReason.replace(/_/g, ' ')}
-              </div>
-              <p className="text-[10px] opacity-80">{exitSignal.exitDescription.split(' | ')[0]}</p>
-            </div>
-          )}
-
-          {/* Signal Readiness Bars */}
-          {(buyConditionsMet > 0 || sellConditionsMet > 0) ? (
-            <div className="pt-1 border-t border-border/30 space-y-1">
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-emerald-600 w-7">BUY</span>
-                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${buyConditionsMet >= 4 ? 'bg-emerald-500' : buyConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
-                    style={{ width: `${(buyConditionsMet / 6) * 100}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{buyConditionsMet}/6</span>
-              </div>
-              <div className="flex items-center gap-2">
-                <span className="text-[10px] text-red-500 w-7">SELL</span>
-                <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
-                  <div
-                    className={`h-full rounded-full transition-all duration-500 ${sellConditionsMet >= 4 ? 'bg-red-500' : sellConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
-                    style={{ width: `${(sellConditionsMet / 6) * 100}%` }}
-                  />
-                </div>
-                <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{sellConditionsMet}/6</span>
-              </div>
-              {/* Scan reason */}
-              {scanReason && (
-                <p className="text-[10px] text-muted-foreground truncate pt-0.5" title={scanReason}>
-                  {scanReason}
-                </p>
-              )}
-            </div>
-          ) : null}
-        </div>
-      ) : (
-        <div className="flex items-center gap-2 text-xs text-muted-foreground py-2">
-          <Radio className="h-3 w-3 animate-pulse" />
-          Loading live data...
-        </div>
-      )}
-    </div>
+    </>
   );
 }
 
+// ============================================================
+// MARKET SCANNER — Main Component
+// ============================================================
+
 export function MarketScanner() {
-  const { stockQuotes, isRunning, quotes, scanResults } = useTradingStore();
+  const { stockQuotes, isRunning, quotes, scanResults, tradeRejections } = useTradingStore();
 
   // Sort stocks: BUY/SELL signals first, then NEUTRAL, then near-signals, then rest
   const sortedStocks = [...stockQuotes].sort((a, b) => {
     const aScan = scanResults.find(r => r.symbol === a.symbol);
     const bScan = scanResults.find(r => r.symbol === b.symbol);
 
-    // Priority: BUY/SELL signal = 3, NEUTRAL signal = 2, near-signal = 1, rest = 0
     const getSignalPriority = (s: StockQuoteWithIndicators) => {
       if (s.signalType === 'BUY' || s.signalType === 'SELL') return 3;
       if (s.signalType === 'NEUTRAL') return 2;
@@ -434,6 +581,13 @@ export function MarketScanner() {
     const bMax = bScan ? Math.max(bScan.buyConditions.length, bScan.sellConditions.length) : 0;
     return bMax - aMax;
   });
+
+  // Count regime states
+  const regimeCounts = stockQuotes.reduce((acc, s) => {
+    const regime = s.regimeInfo?.regime || 'UNKNOWN';
+    acc[regime] = (acc[regime] || 0) + 1;
+    return acc;
+  }, {} as Record<string, number>);
 
   return (
     <Card className="border-border/50">
@@ -451,6 +605,25 @@ export function MarketScanner() {
             <span className="text-xs text-muted-foreground ml-auto">{stockQuotes.length} stocks</span>
           )}
         </CardTitle>
+        {/* Regime Distribution Bar */}
+        {Object.keys(regimeCounts).length > 0 && (
+          <div className="flex items-center gap-1 mt-1">
+            {(['TRENDING', 'CHOPPY', 'LOW_VOLATILITY', 'OPENING_VOLATILITY', 'LUNCH_SESSION', 'OVEREXTENDED'] as RegimeState[]).map(state => {
+              const count = regimeCounts[state] || 0;
+              if (count === 0) return null;
+              const config = regimeConfig[state];
+              return (
+                <Badge
+                  key={state}
+                  variant="outline"
+                  className={`text-[9px] px-1.5 py-0 h-4 ${config.bg} ${config.color}`}
+                >
+                  {config.icon} {count}
+                </Badge>
+              );
+            })}
+          </div>
+        )}
       </CardHeader>
       <CardContent className="p-2">
         <ScrollArea className="h-[400px]">

@@ -221,7 +221,7 @@ export default function TradingDashboard() {
           <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-muted-foreground">
             <div className="flex items-center gap-2">
               <Bot className="h-3.5 w-3.5" />
-              <span>IntradayBot v3.0 — Regime Filter + Live Market Data (Yahoo Finance)</span>
+              <span>IntradayBot v4.0 — Regime Engine + Live Market Data (Yahoo Finance)</span>
               {liveDataEnabled && isRunning && (
                 <Badge variant="outline" className="text-[10px] gap-1 bg-emerald-500/10 text-emerald-600 border-emerald-500/20">
                   <Radio className="h-2.5 w-2.5 animate-pulse" /> Live Data Active
@@ -229,9 +229,9 @@ export default function TradingDashboard() {
               )}
             </div>
             <div className="flex items-center gap-4">
-              <span>Regime: ADX + ATR + Body + VWAP + ORB</span>
-              <span>No Trade: 9:15-9:30, 12:00-13:30</span>
-              <span>Auto Exit: SL / Target / Trail / RSI / EMA</span>
+              <span>Regime: 6 States (TRENDING|CHOPPY|LOW_VOL|OPENING|LUNCH|OVEREXT)</span>
+              <span>Filters: ADX + ATR + Body + VWAP + ORB + Session</span>
+              <span>Auto Exit: SL / Target / Trail / RSI / EMA / Reversal</span>
             </div>
           </div>
         </div>
