@@ -9,6 +9,7 @@ import {
   getAvailableSymbols,
   getSymbolName,
   NSE_SYMBOLS,
+  registerDynamicSymbol,
 } from './market-data';
 import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult } from './types';
 
@@ -134,10 +135,15 @@ async function ensureStockInitialized(symbol: string): Promise<StockState | null
     return engine.stocks.get(symbol)!;
   }
 
-  // Unknown symbol
+  // Unknown symbol — try to register it dynamically with .NS suffix
   if (!NSE_SYMBOLS[symbol]) {
-    addLog('WARN', `Unknown symbol: ${symbol}. Not in NSE_SYMBOLS map.`);
-    return null;
+    addLog('INFO', `📊 New symbol "${symbol}" not in known list — registering as ${symbol}.NS...`);
+    const registered = registerDynamicSymbol(symbol);
+    if (!registered) {
+      addLog('WARN', `❌ Could not register ${symbol}. It may not exist on NSE.`);
+      return null;
+    }
+    addLog('INFO', `✅ Registered ${symbol} as ${NSE_SYMBOLS[symbol].name} (${symbol}.NS)`);
   }
 
   // Already being initialized by another async call — skip

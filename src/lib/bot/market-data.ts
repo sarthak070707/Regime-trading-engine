@@ -462,3 +462,24 @@ export function getSymbolSector(symbol: string): string {
 export function getYahooSymbol(symbol: string): string {
   return NSE_SYMBOLS[symbol]?.yahoo ?? symbol;
 }
+
+// ============================================================
+// Register a dynamic/custom symbol at runtime
+// Called when user adds a stock not in the predefined list
+// ============================================================
+
+export function registerDynamicSymbol(symbol: string): boolean {
+  if (NSE_SYMBOLS[symbol]) return true; // Already registered
+
+  // Auto-register with .NS suffix (Yahoo Finance NSE convention)
+  const yahooSymbol = `${symbol}.NS`;
+  NSE_SYMBOLS[symbol] = {
+    yahoo: yahooSymbol,
+    name: symbol, // Will be updated when we get data from Yahoo
+    basePrice: 100, // Placeholder, will be updated with real data
+    sector: 'Custom',
+  };
+
+  console.log(`[market-data] Dynamically registered ${symbol} as ${yahooSymbol}`);
+  return true;
+}

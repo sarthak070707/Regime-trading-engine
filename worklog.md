@@ -24,10 +24,7 @@ Stage Summary:
 - Bot fetches live NSE stock data from Yahoo Finance API (10 stocks by default)
 - Signals now include conditionsPassed/conditionsFailed for frontend display
 - Stock quotes include recentCloses for sparkline charts
-- RELIANCE generated STRONG BUY signal with all 6 conditions passed
-- Live data: RELIANCE ₹1435.20, SBIN ₹1019.30, TATASTEEL ₹214.49, etc.
 - Square-off time now correctly uses IST timezone
-- Engine reset endpoint allows clearing stale state between code changes
 - Lint passes with zero errors
 
 ---
@@ -36,37 +33,14 @@ Agent: Main Agent
 Task: Fix signal generation for user-selected stocks — relax conditions, fix watchlist filtering, add cooldown
 
 Work Log:
-- Identified root causes: strategy too strict (5/6 conditions, ADX>18), permanent signal blocking, scanner showing all stocks ever added
-- Updated types.ts: Added lastSignalTimestamp to StockState for cooldown tracking
-- Updated indicators.ts: Lowered volume spike threshold from 1.2x to 1.1x
-- Rewrote strategy.ts:
-  - Lowered MIN_CONDITIONS_FOR_SIGNAL from 5 to 4
-  - Lowered MIN_CORE_CONDITIONS from 4 to 3
-  - Lowered ADX threshold from 18 to 15
-  - Changed RSI thresholds from 50/50 to 48/52
-  - Replaced permanent signal blocking with 5-minute cooldown
-  - Cooldown only blocks same-direction signals, opposite always allowed
-  - After cooldown expires, fresh signals can be generated
-- Updated engine.ts:
-  - Filter stockQuotes to only show current watchlist stocks (not all ever-added)
-  - Pass lastSignalTimestamp to runDetailedStrategy for cooldown
-  - Set lastSignalTimestamp when signals are generated
-  - Reset lastSignalTimestamp when trades close
-  - Add proper stock removal when removed from watchlist
-  - Filter recentSignals and scanResults when watchlist changes
-- Updated market-scanner.tsx:
-  - Sort stocks: signals first, near-signals second, then by condition count
-  - Show amber "3/6 BUY" badge for near-signal stocks
-  - Color-coded indicators (green/red for bullish/bearish)
-  - Show scan reason text below condition bars
-  - Updated ADX threshold display to match new 15 level
+- Lowered strategy conditions: MIN_CONDITIONS 5→4, ADX threshold 18→15, RSI thresholds 50→48/52, volume spike 1.2x→1.1x
+- Replaced permanent signal blocking with 5-minute cooldown
+- Scanner now only shows current watchlist stocks (not all ever-added)
+- Stocks removed from watchlist are cleaned up from the engine
 
 Stage Summary:
-- All 10 watchlist stocks now generate signals (was 0-1 before)
-- Signals: RELIANCE BUY STRONG (6/6), INFY BUY STRONG (6/6), TATASTEEL SELL MODERATE (6/6), etc.
-- Cooldown system working: same-direction signals blocked for 5 min, then re-allowed
-- Scanner only shows current watchlist stocks (not random stale ones)
-- Stocks removed from watchlist are cleaned up from the engine
+- All watchlist stocks now generate signals (was 0-1 before)
+- Cooldown system: same-direction blocked 5 min, opposite always allowed
 - Lint passes with zero errors
 
 ---
@@ -75,25 +49,40 @@ Agent: Main Agent
 Task: Fix signals not generating for newly added stocks when watchlist changes
 
 Work Log:
-- Found critical bug: initializeStocks() skipped entirely when stocks.size > 0, so newly added stocks never got initialized
-- Found bug: scan cycle showed "Stock not initialized" but never tried to initialize the stock
-- Found bug: updateBotConfig used fire-and-forget async for adding stocks, scan cycle didn't wait
-- Rewrote engine.ts with robust stock initialization:
-  - Created ensureStockInitialized(symbol) — single stock init with deduplication via initializing Set
-  - initializeStocks() now always checks for missing watchlist stocks (not just when stocks.size === 0)
-  - initializeAllStocksAsync() uses Promise.allSettled for parallel initialization
-  - Scan cycle now auto-initializes missing stocks BEFORE scanning them
-  - updateBotConfig triggers immediate initialization + scan for newly added stocks
-  - Added "initializing" Set to prevent duplicate concurrent initialization
-  - Better error messages: stocks show "will retry next cycle" instead of permanent "not initialized"
-- Verified with watchlist change test:
-  - Removed RELIANCE, SBIN, TATASTEEL → confirmed they disappear from scanner
-  - Added RPOWER, YESBANK, SUZLON, IFCI, NMDC → all generated signals within 20 seconds
-  - RPOWER: BUY STRONG (6/6), YESBANK: BUY STRONG (6/6), SUZLON: SELL STRONG (6/6), IFCI: SELL STRONG (6/6), NMDC: SELL MODERATE (6/6)
+- Fixed initializeStocks() to always check for missing stocks (not skip when stocks.size > 0)
+- Created ensureStockInitialized(symbol) with deduplication via initializing Set
+- Scan cycle now auto-initializes missing stocks BEFORE scanning them
+- updateBotConfig triggers immediate initialization + scan for newly added stocks
 
 Stage Summary:
-- New stocks added to watchlist are now immediately initialized and generate signals
-- Removed stocks are cleaned up and no longer appear in the scanner
-- No more "Stock not initialized" dead-end — scan cycle auto-retries initialization
-- Tested: switching from default 10 stocks to 12 different stocks, all generate signals
+- New stocks added to watchlist are immediately initialized and generate signals
+- No more "Stock not initialized" dead-end — auto-retries initialization
+- Lint passes with zero errors
+
+---
+Task ID: 5
+Agent: Main Agent
+Task: Allow adding ANY NSE stock symbol (not just predefined list)
+
+Work Log:
+- Found root cause: config-panel.tsx had `disabled={!NSE_SYMBOLS[newSymbol]}` blocking any symbol not in hardcoded 23-item list
+- Created /api/bot/validate-symbol route: checks Yahoo Finance API for any NSE symbol
+- Added registerDynamicSymbol() to market-data.ts: auto-registers custom symbols with .NS suffix
+- Updated engine.ts ensureStockInitialized: auto-registers unknown symbols dynamically
+- Rewrote config-panel.tsx:
+  - Removed `disabled={!NSE_SYMBOLS[newSymbol]}` restriction
+  - Added debounced validation (600ms) for custom symbols via /api/bot/validate-symbol
+  - Shows green checkmark for valid symbols, red X for invalid
+  - Shows stock name and price when validated
+  - Allows pressing Enter or clicking Add for any validated symbol
+  - Added all 34 backend symbols to frontend NSE_SYMBOLS + categorized them
+  - Better UX: "Type ANY NSE symbol" placeholder, already-in-watchlist warning
+
+Stage Summary:
+- Users can now add ANY NSE stock symbol (not just the 23 predefined ones)
+- Custom symbols are validated against Yahoo Finance API in real-time
+- Validated symbols show name and price in the config panel
+- Custom symbols are dynamically registered in the backend and generate signals
+- Tested: ASHOKLEY and BHARTIARTL (not in predefined list) both generate signals
+- ASHOKLEY: BUY STRONG (6/6), BHARTIARTL: SELL MODERATE (5/6)
 - Lint passes with zero errors

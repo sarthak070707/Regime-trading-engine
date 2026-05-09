@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { useTradingStore } from '@/lib/trading-store';
 import { useTradingBot } from '@/hooks/use-trading-bot';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
@@ -9,69 +9,141 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Settings, Save, Plus, X, Radio, Database } from 'lucide-react';
+import { Settings, Save, Plus, X, Radio, Database, Search, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
 
+// Full list of known NSE symbols (synced with backend)
 const NSE_SYMBOLS: Record<string, string> = {
+  // Blue Chip / Large Cap
   RELIANCE: 'Reliance Industries',
-  SBIN: 'State Bank of India',
-  TATASTEEL: 'Tata Steel',
   HDFCBANK: 'HDFC Bank',
-  INFY: 'Infosys',
-  WIPRO: 'Wipro',
   ICICIBANK: 'ICICI Bank',
+  INFY: 'Infosys',
   TCS: 'Tata Consultancy',
-  AXISBANK: 'Axis Bank',
+  SBIN: 'State Bank of India',
   KOTAKBANK: 'Kotak Mahindra Bank',
-  ADANIENT: 'Adani Enterprises',
+  AXISBANK: 'Axis Bank',
   BAJFINANCE: 'Bajaj Finance',
   MARUTI: 'Maruti Suzuki',
-  SUNPHARMA: 'Sun Pharma',
+  // IT & Technology
+  WIPRO: 'Wipro',
   HCLTECH: 'HCL Technologies',
+  TECHM: 'Tech Mahindra',
+  LT: 'Larsen & Toubro',
+  // Energy & Power
+  ADANIENT: 'Adani Enterprises',
+  ONGC: 'Oil & Natural Gas Corp',
+  NTPC: 'NTPC Ltd',
+  POWERGRID: 'Power Grid Corp',
   RPOWER: 'Reliance Power',
-  YESBANK: 'Yes Bank',
-  SUZLON: 'Suzlon Energy',
-  IFCI: 'IFCI Ltd',
+  // Metals & Mining
+  TATASTEEL: 'Tata Steel',
+  HINDALCO: 'Hindalco Industries',
   NMDC: 'NMDC Ltd',
+  // Pharma & Healthcare
+  SUNPHARMA: 'Sun Pharma',
+  DRREDDY: "Dr Reddy's Labs",
+  CIPLA: 'Cipla Ltd',
+  // FMCG & Consumer
+  ITC: 'ITC Ltd',
+  HINDUNILVR: 'Hindustan Unilever',
+  TITAN: 'Titan Company',
+  // Banking & Finance (Mid/Small)
   BANKBARODA: 'Bank of Baroda',
   PNB: 'Punjab National Bank',
   IDFCFIRSTB: 'IDFC First Bank',
+  YESBANK: 'Yes Bank',
+  // High Beta / Momentum
+  SUZLON: 'Suzlon Energy',
+  IFCI: 'IFCI Ltd',
 };
-
-const AVAILABLE_SYMBOLS = Object.keys(NSE_SYMBOLS);
 
 // Categorized for quick add
 const SYMBOL_CATEGORIES = {
   'Blue Chip': ['RELIANCE', 'HDFCBANK', 'INFY', 'TCS', 'ICICIBANK', 'SBIN', 'KOTAKBANK', 'BAJFINANCE'],
-  'Mid Cap': ['TATASTEEL', 'WIPRO', 'AXISBANK', 'SUNPHARMA', 'HCLTECH', 'MARUTI', 'ADANIENT'],
-  'High Beta': ['RPOWER', 'YESBANK', 'SUZLON', 'IFCI', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
+  'Mid Cap': ['TATASTEEL', 'WIPRO', 'AXISBANK', 'SUNPHARMA', 'HCLTECH', 'MARUTI', 'ADANIENT', 'LT', 'HINDALCO'],
+  'Energy & Power': ['ONGC', 'NTPC', 'POWERGRID', 'RPOWER'],
+  'Pharma & FMCG': ['DRREDDY', 'CIPLA', 'ITC', 'HINDUNILVR', 'TITAN'],
+  'High Beta': ['YESBANK', 'SUZLON', 'IFCI', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
 };
 
 const TIMEFRAMES = ['5m', '15m'] as const;
 type Timeframe = typeof TIMEFRAMES[number];
+
+// Validate if a custom symbol exists on Yahoo Finance
+async function validateSymbol(symbol: string): Promise<{ valid: boolean; name?: string; price?: number }> {
+  try {
+    const res = await fetch(`/api/bot/validate-symbol?symbol=${encodeURIComponent(symbol)}`);
+    if (res.ok) {
+      const data = await res.json();
+      return data;
+    }
+  } catch {}
+  return { valid: false };
+}
 
 export function ConfigPanel() {
   const { config } = useTradingStore();
   const { updateConfig, updateWatchlist } = useTradingBot();
   const [localConfig, setLocalConfig] = useState(config);
   const [newSymbol, setNewSymbol] = useState('');
+  const [isValidating, setIsValidating] = useState(false);
+  const [validationResult, setValidationResult] = useState<{ valid: boolean; name?: string } | null>(null);
+  const [addedSymbols, setAddedSymbols] = useState<Record<string, string>>({}); // custom symbols added this session
 
   // Sync with store
   useEffect(() => {
     setLocalConfig(config);
   }, [config]);
 
+  // Debounced validation for custom symbols
+  useEffect(() => {
+    if (!newSymbol || newSymbol.length < 2) {
+      setValidationResult(null);
+      return;
+    }
+
+    const sym = newSymbol.trim().toUpperCase();
+
+    // If it's a known symbol, no need to validate
+    if (NSE_SYMBOLS[sym] || addedSymbols[sym]) {
+      setValidationResult({ valid: true, name: NSE_SYMBOLS[sym] || addedSymbols[sym] });
+      return;
+    }
+
+    // Validate custom symbols via API
+    const timer = setTimeout(async () => {
+      setIsValidating(true);
+      const result = await validateSymbol(sym);
+      setValidationResult(result);
+      setIsValidating(false);
+    }, 600);
+
+    return () => clearTimeout(timer);
+  }, [newSymbol, addedSymbols]);
+
   const handleSave = () => {
     updateConfig(localConfig);
   };
 
-  const addSymbol = () => {
+  const addSymbol = (customName?: string) => {
     const sym = newSymbol.trim().toUpperCase();
-    if (sym && !localConfig.watchlist.includes(sym) && NSE_SYMBOLS[sym]) {
+    if (!sym || localConfig.watchlist.includes(sym)) return;
+
+    // Known symbol or validated custom symbol
+    const isKnown = !!(NSE_SYMBOLS[sym] || addedSymbols[sym]);
+    const isValid = isKnown || validationResult?.valid;
+
+    if (isValid) {
+      const name = NSE_SYMBOLS[sym] || addedSymbols[sym] || customName || validationResult?.name || sym;
+      if (!NSE_SYMBOLS[sym] && !addedSymbols[sym]) {
+        setAddedSymbols(prev => ({ ...prev, [sym]: name }));
+      }
       const newWatchlist = [...localConfig.watchlist, sym];
       setLocalConfig({ ...localConfig, watchlist: newWatchlist });
       updateWatchlist(newWatchlist);
     }
     setNewSymbol('');
+    setValidationResult(null);
   };
 
   const removeSymbol = (sym: string) => {
@@ -91,6 +163,17 @@ export function ConfigPanel() {
   const setTimeframe = (tf: Timeframe) => {
     setLocalConfig({ ...localConfig, timeframe: tf });
   };
+
+  // Get display name for any symbol
+  const getSymbolName = (sym: string) => NSE_SYMBOLS[sym] || addedSymbols[sym] || sym;
+
+  const sym = newSymbol.trim().toUpperCase();
+  const isKnown = !!(NSE_SYMBOLS[sym] || addedSymbols[sym]);
+  const canAdd = sym.length >= 2 &&
+    !localConfig.watchlist.includes(sym) &&
+    (isKnown || validationResult?.valid) &&
+    !isValidating;
+  const isCustom = sym.length >= 2 && !isKnown;
 
   return (
     <Card className="border-border/50">
@@ -210,43 +293,98 @@ export function ConfigPanel() {
             {localConfig.watchlist.map((sym) => (
               <Badge key={sym} variant="secondary" className="text-xs gap-1 pr-1">
                 {sym}
-                <span className="text-muted-foreground hidden sm:inline">({NSE_SYMBOLS[sym]?.split(' ')[0]})</span>
+                <span className="text-muted-foreground hidden sm:inline">({getSymbolName(sym).split(' ')[0]})</span>
                 <button onClick={() => removeSymbol(sym)} className="hover:text-destructive">
                   <X className="h-3 w-3" />
                 </button>
               </Badge>
             ))}
           </div>
-          <div className="flex gap-2">
-            <Input
-              placeholder="Add NSE symbol..."
-              value={newSymbol}
-              onChange={(e) => setNewSymbol(e.target.value.toUpperCase())}
-              onKeyDown={(e) => e.key === 'Enter' && addSymbol()}
-              className="h-8 text-sm"
-            />
-            <Button size="sm" variant="outline" onClick={addSymbol} className="h-8 px-2" disabled={!NSE_SYMBOLS[newSymbol]}>
-              <Plus className="h-3.5 w-3.5" />
-            </Button>
+
+          {/* Custom Symbol Input */}
+          <div className="space-y-1.5">
+            <div className="flex gap-2">
+              <div className="flex-1 relative">
+                <Input
+                  placeholder="Type ANY NSE symbol (e.g. TATAMOTORS)..."
+                  value={newSymbol}
+                  onChange={(e) => {
+                    setNewSymbol(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''));
+                    setValidationResult(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && canAdd) addSymbol();
+                  }}
+                  className="h-8 text-sm pr-8"
+                />
+                {isValidating && (
+                  <Loader2 className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 animate-spin text-muted-foreground" />
+                )}
+                {!isValidating && isCustom && validationResult?.valid && (
+                  <CheckCircle2 className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-emerald-500" />
+                )}
+                {!isValidating && isCustom && validationResult && !validationResult.valid && sym.length >= 2 && (
+                  <AlertCircle className="absolute right-2 top-1/2 -translate-y-1/2 h-4 w-4 text-red-400" />
+                )}
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => addSymbol()}
+                className="h-8 px-3 gap-1"
+                disabled={!canAdd}
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Add
+              </Button>
+            </div>
+            {/* Validation feedback */}
+            {isCustom && isValidating && (
+              <p className="text-[10px] text-muted-foreground flex items-center gap-1">
+                <Loader2 className="h-3 w-3 animate-spin" /> Checking {sym}.NS on Yahoo Finance...
+              </p>
+            )}
+            {isCustom && !isValidating && validationResult?.valid && validationResult.name && (
+              <p className="text-[10px] text-emerald-600 flex items-center gap-1">
+                <CheckCircle2 className="h-3 w-3" /> Found: {validationResult.name} (₹{validationResult.price?.toFixed(2)})
+              </p>
+            )}
+            {isCustom && !isValidating && validationResult && !validationResult.valid && sym.length >= 2 && (
+              <p className="text-[10px] text-red-500 flex items-center gap-1">
+                <AlertCircle className="h-3 w-3" /> Symbol not found on NSE. Check the symbol and try again.
+              </p>
+            )}
+            {isKnown && sym && !localConfig.watchlist.includes(sym) && (
+              <p className="text-[10px] text-muted-foreground">{getSymbolName(sym)}</p>
+            )}
+            {localConfig.watchlist.includes(sym) && sym && (
+              <p className="text-[10px] text-amber-600">Already in watchlist</p>
+            )}
           </div>
+
+          {/* Quick Add Categories */}
           <ScrollArea className="max-h-48">
             <div className="space-y-2">
-              {Object.entries(SYMBOL_CATEGORIES).map(([category, symbols]) => (
-                <div key={category}>
-                  <p className="text-xs text-muted-foreground mb-1">{category}:</p>
-                  <div className="flex flex-wrap gap-1">
-                    {symbols.filter(s => !localConfig.watchlist.includes(s)).map((sym) => (
-                      <button
-                        key={sym}
-                        onClick={() => addFromAvailable(sym)}
-                        className="text-xs px-2 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
-                      >
-                        {sym}
-                      </button>
-                    ))}
+              {Object.entries(SYMBOL_CATEGORIES).map(([category, symbols]) => {
+                const available = symbols.filter(s => !localConfig.watchlist.includes(s));
+                if (available.length === 0) return null;
+                return (
+                  <div key={category}>
+                    <p className="text-xs text-muted-foreground mb-1">{category}:</p>
+                    <div className="flex flex-wrap gap-1">
+                      {available.map((sym) => (
+                        <button
+                          key={sym}
+                          onClick={() => addFromAvailable(sym)}
+                          className="text-xs px-2 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
+                        >
+                          {sym}
+                        </button>
+                      ))}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
           </ScrollArea>
         </div>
