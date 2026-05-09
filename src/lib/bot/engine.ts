@@ -31,6 +31,8 @@ interface EngineState {
   liveDataEnabled: boolean;
   lastScanResults: ScanResult[];
   lastScanTime: number;
+  /** Track which symbols are currently being initialized (prevent duplicate init) */
+  initializing: Set<string>;
 }
 
 const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE__' as const;
@@ -72,9 +74,15 @@ function getEngine(): EngineState {
       liveDataEnabled: true,
       lastScanResults: [],
       lastScanTime: 0,
+      initializing: new Set<string>(),
     } satisfies EngineState;
   }
-  return (globalThis as any)[GLOBAL_KEY];
+  // Ensure initializing set exists (for engines created before this field was added)
+  const engine = (globalThis as any)[GLOBAL_KEY] as EngineState;
+  if (!engine.initializing) {
+    engine.initializing = new Set<string>();
+  }
+  return engine;
 }
 
 // ============================================================
@@ -114,57 +122,125 @@ function addLog(level: BotLogEntry['level'], message: string, data?: string) {
 }
 
 // ============================================================
-// Initialize stocks with LIVE historical data
+// Initialize a SINGLE stock with LIVE historical data
+// This is the core function that ensures a stock is ready for scanning
 // ============================================================
 
-async function initializeStocksAsync() {
+async function ensureStockInitialized(symbol: string): Promise<StockState | null> {
   const engine = getEngine();
-  addLog('INFO', `🔄 Initializing ${engine.config.watchlist.length} stocks with live market data...`);
 
-  for (const symbol of engine.config.watchlist) {
-    if (!NSE_SYMBOLS[symbol]) {
-      addLog('WARN', `Unknown symbol: ${symbol}. Skipping.`);
-      continue;
+  // Already initialized
+  if (engine.stocks.has(symbol)) {
+    return engine.stocks.get(symbol)!;
+  }
+
+  // Unknown symbol
+  if (!NSE_SYMBOLS[symbol]) {
+    addLog('WARN', `Unknown symbol: ${symbol}. Not in NSE_SYMBOLS map.`);
+    return null;
+  }
+
+  // Already being initialized by another async call — skip
+  if (engine.initializing.has(symbol)) {
+    addLog('INFO', `⏳ ${symbol} is already being initialized, waiting...`);
+    // Wait for initialization to complete (up to 15 seconds)
+    for (let i = 0; i < 30; i++) {
+      await new Promise(r => setTimeout(r, 500));
+      const state = engine.stocks.get(symbol);
+      if (state) return state;
     }
+    addLog('WARN', `Timeout waiting for ${symbol} initialization`);
+    return null;
+  }
 
-    if (!engine.stocks.has(symbol)) {
-      let candles: Candle[];
-      try {
-        const interval = engine.config.timeframe === '15m' ? '15m' : '5m';
-        candles = await fetchHistoricalCandles(symbol, interval, '5d');
-        addLog('INFO', `✅ Loaded ${candles.length} live candles for ${getSymbolName(symbol)} (${symbol})`);
-      } catch {
+  // Mark as initializing
+  engine.initializing.add(symbol);
+
+  try {
+    const interval = engine.config.timeframe === '15m' ? '15m' : '5m';
+    let candles: Candle[];
+
+    try {
+      candles = await fetchHistoricalCandles(symbol, interval, '5d');
+      if (candles.length < 5) {
+        addLog('WARN', `⚠️ Only ${candles.length} candles for ${symbol}, using fallback`);
         candles = generateHistoricalCandles(symbol, 60);
-        addLog('WARN', `⚠️ Fallback to simulated data for ${symbol}`);
+      } else {
+        addLog('INFO', `✅ Loaded ${candles.length} live candles for ${getSymbolName(symbol)} (${symbol})`);
       }
-
-      const indicators = calculateAllIndicators(candles);
-      engine.stocks.set(symbol, {
-        symbol,
-        candles,
-        indicators,
-        currentPrice: candles[candles.length - 1].close,
-        lastSignal: null,
-        lastSignalTimestamp: 0,
-      });
+    } catch (err) {
+      candles = generateHistoricalCandles(symbol, 60);
+      addLog('WARN', `⚠️ Yahoo Finance failed for ${symbol}, using simulated data: ${err}`);
     }
+
+    const indicators = calculateAllIndicators(candles);
+    const state: StockState = {
+      symbol,
+      candles,
+      indicators,
+      currentPrice: candles[candles.length - 1].close,
+      lastSignal: null,
+      lastSignalTimestamp: 0,
+    };
+
+    engine.stocks.set(symbol, state);
+    addLog('INFO', `🎯 ${getSymbolName(symbol)} (${symbol}) is now ready for signal scanning`);
+    return state;
+  } finally {
+    engine.initializing.delete(symbol);
+  }
+}
+
+// ============================================================
+// Initialize ALL stocks in the watchlist
+// ============================================================
+
+async function initializeAllStocksAsync() {
+  const engine = getEngine();
+  const symbolsToInit = engine.config.watchlist.filter(s => !engine.stocks.has(s) && !engine.initializing.has(s));
+
+  if (symbolsToInit.length === 0) {
+    addLog('INFO', 'All watchlist stocks already initialized');
+    await refreshQuotes();
+    return;
+  }
+
+  addLog('INFO', `🔄 Initializing ${symbolsToInit.length} stocks with live market data...`);
+
+  // Initialize all stocks in parallel for speed
+  const results = await Promise.allSettled(symbolsToInit.map(symbol => ensureStockInitialized(symbol)));
+
+  const succeeded = results.filter(r => r.status === 'fulfilled' && r.value !== null).length;
+  const failed = results.length - succeeded;
+
+  if (failed > 0) {
+    addLog('WARN', `⚠️ ${failed} stock(s) failed to initialize, will retry on next scan cycle`);
   }
 
   // Initial quote fetch
   await refreshQuotes();
-  addLog('INFO', '🤖 Initialization complete! Ready to scan market.');
+  addLog('INFO', `🤖 Initialization complete! ${succeeded}/${symbolsToInit.length} stocks ready for scanning.`);
 }
 
 function initializeStocks() {
   const engine = getEngine();
-  // If already initialized and has stocks, skip
-  if (engine.stocks.size > 0) {
-    addLog('INFO', 'Stocks already initialized, refreshing quotes...');
+
+  // Always check for missing stocks — never skip just because some stocks exist
+  const missingStocks = engine.config.watchlist.filter(s => !engine.stocks.has(s));
+
+  if (missingStocks.length === 0 && engine.stocks.size > 0) {
+    addLog('INFO', 'All watchlist stocks already initialized, refreshing quotes...');
     refreshQuotes().catch(() => {});
     return;
   }
-  initializeStocksAsync().catch(err => {
+
+  if (missingStocks.length > 0) {
+    addLog('INFO', `📦 Found ${missingStocks.length} uninitialized stocks: ${missingStocks.join(', ')}`);
+  }
+
+  initializeAllStocksAsync().catch(err => {
     addLog('ERROR', `Failed to initialize stocks: ${err}`);
+    // Fallback: initialize with simulated data
     const engine = getEngine();
     for (const symbol of engine.config.watchlist) {
       if (!engine.stocks.has(symbol)) {
@@ -245,7 +321,7 @@ async function runScanCycleAsync() {
   if (!engine.isRunning) return;
 
   const marketStatus = getMarketStatus();
-  // Only log scan start every 5th cycle (reduce log spam)
+  // Only log scan start periodically (reduce log spam)
   if (engine.lastScanTime === 0 || Date.now() - engine.lastScanTime > 60000) {
     addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}]...`);
   }
@@ -260,19 +336,43 @@ async function runScanCycleAsync() {
     return;
   }
 
+  // First: ensure all watchlist stocks are initialized (handles newly added stocks)
+  const uninitialized = engine.config.watchlist.filter(s => !engine.stocks.has(s));
+  if (uninitialized.length > 0) {
+    addLog('INFO', `🔄 Initializing ${uninitialized.length} new stocks: ${uninitialized.join(', ')}`);
+    await Promise.allSettled(uninitialized.map(s => ensureStockInitialized(s)));
+  }
+
   const scanResults: ScanResult[] = [];
 
   for (const symbol of engine.config.watchlist) {
     const state = engine.stocks.get(symbol);
     if (!state) {
+      // This shouldn't happen after the initialization above, but handle gracefully
       scanResults.push({
         symbol,
         signal: null,
         buyConditions: [],
         sellConditions: [],
-        reason: 'Stock not initialized',
+        reason: 'Stock not initialized — will retry next cycle',
       });
+      addLog('WARN', `⚠️ ${symbol} still not initialized, will retry next scan cycle`);
       continue;
+    }
+
+    if (!state.indicators) {
+      // Recalculate indicators if missing
+      state.indicators = calculateAllIndicators(state.candles);
+      if (!state.indicators) {
+        scanResults.push({
+          symbol,
+          signal: null,
+          buyConditions: [],
+          sellConditions: [],
+          reason: 'Insufficient data for indicators',
+        });
+        continue;
+      }
     }
 
     try {
@@ -296,15 +396,13 @@ async function runScanCycleAsync() {
 
       state.indicators = calculateAllIndicators(state.candles);
       if (!state.indicators) {
-        const result: ScanResult = {
+        scanResults.push({
           symbol,
           signal: null,
           buyConditions: [],
           sellConditions: [],
           reason: 'Insufficient data for indicators',
-        };
-        scanResults.push(result);
-        addLog('INFO', `  ${getSymbolName(symbol)} (${symbol}): Insufficient data for indicators`);
+        });
         continue;
       }
 
@@ -322,14 +420,12 @@ async function runScanCycleAsync() {
 
       if (result.signal) {
         state.lastSignal = result.signal;
-        state.lastSignalTimestamp = Date.now(); // Track when signal was generated for cooldown
+        state.lastSignalTimestamp = Date.now();
         engine.recentSignals.unshift(result.signal);
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
         addLog('SIGNAL', `🟢 ${result.signal.signalType} [${result.signal.signalStrength}] signal for ${symbol} at ₹${result.signal.entryPrice}`, result.reason);
         tryExecuteTrade(result.signal);
       }
-      // Don't log "No signal" for each stock every cycle - too noisy
-      // The scan results are still stored and available in the UI
 
       monitorTradesForStock(symbol, state.currentPrice);
 
@@ -350,16 +446,20 @@ async function runScanCycleAsync() {
   engine.lastScanResults = scanResults;
   engine.lastScanTime = Date.now();
 
-  // Summary log: just one line per scan cycle
+  // Summary log
   const signalCount = scanResults.filter(r => r.signal !== null).length;
+  const notReady = scanResults.filter(r => r.reason.includes('not initialized')).length;
   if (signalCount > 0) {
     addLog('INFO', `📊 Scan complete: ${signalCount} signal(s) generated`);
+  }
+  if (notReady > 0) {
+    addLog('INFO', `📊 ${notReady} stock(s) still loading — signals will appear once data is ready`);
   }
   // Log near-signals only every ~60s to avoid spam
   const lastNearLogTime = (globalThis as any)['__LAST_NEAR_LOG__'] || 0;
   if (Date.now() - lastNearLogTime > 55000) {
-    const nearBuy = scanResults.filter(r => r.buyConditions.length >= 4 && !r.signal);
-    const nearSell = scanResults.filter(r => r.sellConditions.length >= 4 && !r.signal);
+    const nearBuy = scanResults.filter(r => r.buyConditions.length >= 3 && !r.signal);
+    const nearSell = scanResults.filter(r => r.sellConditions.length >= 3 && !r.signal);
     if (nearBuy.length > 0 || nearSell.length > 0) {
       const nearBuyNames = nearBuy.map(r => `${r.symbol}(${r.buyConditions.length}/6)`).join(', ');
       const nearSellNames = nearSell.map(r => `${r.symbol}(${r.sellConditions.length}/6)`).join(', ');
@@ -432,7 +532,7 @@ function closeTrade(trade: Trade, exitPrice: number, reason: string) {
   const stockState = engine.stocks.get(trade.stock);
   if (stockState) {
     stockState.lastSignal = null;
-    stockState.lastSignalTimestamp = 0; // Reset cooldown so fresh signals can be generated
+    stockState.lastSignalTimestamp = 0;
   }
   const emoji = pnl >= 0 ? '💰' : '💸';
   addLog('TRADE', `${emoji} CLOSED ${trade.signalType} ${trade.stock} @ ₹${exitPrice} | P&L: ₹${pnl} (${pnlPercent}%) | Reason: ${reason}`);
@@ -526,44 +626,38 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
   engine.config = { ...engine.config, ...newConfig };
   engine.riskManager.updateConfig(engine.config);
   addLog('INFO', 'Configuration updated');
+
   if (newConfig.watchlist) {
-    // Add new symbols to the engine
-    for (const symbol of newConfig.watchlist) {
-      if (!engine.stocks.has(symbol)) {
-        addLog('INFO', `📊 Adding ${getSymbolName(symbol)} (${symbol}) to scan list...`);
-        fetchHistoricalCandles(symbol, engine.config.timeframe === '15m' ? '15m' : '5m', '5d')
-          .then(candles => {
-            engine.stocks.set(symbol, {
-              symbol,
-              candles,
-              indicators: calculateAllIndicators(candles),
-              currentPrice: candles[candles.length - 1].close,
-              lastSignal: null,
-              lastSignalTimestamp: 0,
-            });
-            addLog('INFO', `✅ Added ${getSymbolName(symbol)} with ${candles.length} live candles — ready for scanning`);
+    const newWatchlistSet = new Set(newConfig.watchlist);
+
+    // Log the watchlist change
+    const oldSet = new Set(engine.stocks.keys());
+    const addedSymbols = newConfig.watchlist.filter(s => !oldSet.has(s));
+    const removedSymbols = [...oldSet].filter(s => !newWatchlistSet.has(s));
+
+    if (addedSymbols.length > 0) {
+      addLog('INFO', `📊 Adding ${addedSymbols.length} new stock(s): ${addedSymbols.join(', ')}`);
+      // Immediately initialize new stocks (don't wait for scan cycle)
+      if (engine.isRunning) {
+        Promise.allSettled(addedSymbols.map(symbol => ensureStockInitialized(symbol)))
+          .then(() => {
+            addLog('INFO', `✅ New stocks initialized — signals will appear in next scan cycle`);
+            // Trigger an immediate scan after initialization
+            setTimeout(runScanCycle, 2000);
           })
           .catch(() => {
-            const candles = generateHistoricalCandles(symbol, 60);
-            engine.stocks.set(symbol, {
-              symbol, candles, indicators: calculateAllIndicators(candles),
-              currentPrice: candles[candles.length - 1].close, lastSignal: null, lastSignalTimestamp: 0,
-            });
-            addLog('WARN', `⚠️ Added ${symbol} with fallback data`);
+            addLog('WARN', `⚠️ Some new stocks failed to initialize, will retry on scan cycle`);
           });
       }
     }
 
     // Remove stocks that are no longer in the watchlist
-    const newWatchlistSet = new Set(newConfig.watchlist);
-    for (const [symbol, state] of engine.stocks.entries()) {
-      if (!newWatchlistSet.has(symbol)) {
-        // Don't remove if there's an active trade for this stock
-        const hasActiveTrade = engine.activeTrades.some(t => t.stock === symbol);
-        if (!hasActiveTrade) {
-          engine.stocks.delete(symbol);
-          addLog('INFO', `Removed ${symbol} from scan list`);
-        }
+    for (const symbol of removedSymbols) {
+      // Don't remove if there's an active trade for this stock
+      const hasActiveTrade = engine.activeTrades.some(t => t.stock === symbol);
+      if (!hasActiveTrade) {
+        engine.stocks.delete(symbol);
+        addLog('INFO', `Removed ${symbol} from scan list`);
       }
     }
 
@@ -618,6 +712,7 @@ export function resetEngine() {
   engine.lastScanResults = [];
   engine.lastScanTime = 0;
   engine.liveDataEnabled = true;
+  engine.initializing.clear();
   engine.config = {
     capital: 10000,
     riskPerTrade: 1.0,

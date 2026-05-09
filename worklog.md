@@ -68,3 +68,32 @@ Stage Summary:
 - Scanner only shows current watchlist stocks (not random stale ones)
 - Stocks removed from watchlist are cleaned up from the engine
 - Lint passes with zero errors
+
+---
+Task ID: 4
+Agent: Main Agent
+Task: Fix signals not generating for newly added stocks when watchlist changes
+
+Work Log:
+- Found critical bug: initializeStocks() skipped entirely when stocks.size > 0, so newly added stocks never got initialized
+- Found bug: scan cycle showed "Stock not initialized" but never tried to initialize the stock
+- Found bug: updateBotConfig used fire-and-forget async for adding stocks, scan cycle didn't wait
+- Rewrote engine.ts with robust stock initialization:
+  - Created ensureStockInitialized(symbol) — single stock init with deduplication via initializing Set
+  - initializeStocks() now always checks for missing watchlist stocks (not just when stocks.size === 0)
+  - initializeAllStocksAsync() uses Promise.allSettled for parallel initialization
+  - Scan cycle now auto-initializes missing stocks BEFORE scanning them
+  - updateBotConfig triggers immediate initialization + scan for newly added stocks
+  - Added "initializing" Set to prevent duplicate concurrent initialization
+  - Better error messages: stocks show "will retry next cycle" instead of permanent "not initialized"
+- Verified with watchlist change test:
+  - Removed RELIANCE, SBIN, TATASTEEL → confirmed they disappear from scanner
+  - Added RPOWER, YESBANK, SUZLON, IFCI, NMDC → all generated signals within 20 seconds
+  - RPOWER: BUY STRONG (6/6), YESBANK: BUY STRONG (6/6), SUZLON: SELL STRONG (6/6), IFCI: SELL STRONG (6/6), NMDC: SELL MODERATE (6/6)
+
+Stage Summary:
+- New stocks added to watchlist are now immediately initialized and generate signals
+- Removed stocks are cleaned up and no longer appear in the scanner
+- No more "Stock not initialized" dead-end — scan cycle auto-retries initialization
+- Tested: switching from default 10 stocks to 12 different stocks, all generate signals
+- Lint passes with zero errors
