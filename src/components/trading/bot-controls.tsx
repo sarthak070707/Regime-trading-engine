@@ -69,15 +69,16 @@ function ScanCountdown({ lastScanTime, cycleSeconds }: { lastScanTime: number; c
 export function BotControls() {
   const { isRunning, isConnected, config, liveDataEnabled, marketStatus: storeMarketStatus, lastScanTime, scanCycleSeconds, activeTrades, recentSignals, stockQuotes } = useTradingStore();
   const { startBot, stopBot } = useTradingBot();
-  const [marketStatus, setMarketStatus] = useState(getMarketStatus());
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
   const [starting, setStarting] = useState(false);
 
   useEffect(() => {
+    setMarketStatus(getMarketStatus());
     const timer = setInterval(() => setMarketStatus(getMarketStatus()), 30000);
     return () => clearInterval(timer);
   }, []);
 
-  const effectiveMarketStatus = storeMarketStatus || marketStatus;
+  const effectiveMarketStatus = storeMarketStatus || marketStatus || 'CLOSED';
   const mStatus = marketStatusConfig[effectiveMarketStatus] || marketStatusConfig.CLOSED;
   const cycleSeconds = scanCycleSeconds || 15;
 

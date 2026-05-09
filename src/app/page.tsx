@@ -52,11 +52,15 @@ const marketStatusConfig: Record<MarketStatus, { label: string; color: string; b
 export default function TradingDashboard() {
   const { isConnected, isRunning, quotes, liveDataEnabled, marketStatus: storeMarketStatus, stockQuotes } = useTradingStore();
   const { startBot, stopBot } = useTradingBot();
-  const [istTime, setIstTime] = useState(getISTTime());
-  const [marketStatus, setMarketStatus] = useState(getMarketStatus());
+  const [istTime, setIstTime] = useState<string | null>(null);
+  const [marketStatus, setMarketStatus] = useState<MarketStatus | null>(null);
   const [starting, setStarting] = useState(false);
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
+    setMounted(true);
+    setIstTime(getISTTime());
+    setMarketStatus(getMarketStatus());
     const timer = setInterval(() => {
       setIstTime(getISTTime());
       setMarketStatus(getMarketStatus());
@@ -64,7 +68,7 @@ export default function TradingDashboard() {
     return () => clearInterval(timer);
   }, []);
 
-  const effectiveMarketStatus = storeMarketStatus || marketStatus;
+  const effectiveMarketStatus = storeMarketStatus || marketStatus || 'CLOSED';
   const mStatus = marketStatusConfig[effectiveMarketStatus];
 
   const handleStart = async () => {
@@ -101,7 +105,7 @@ export default function TradingDashboard() {
               </Badge>
               <div className="flex items-center gap-1.5 text-sm font-mono font-medium tabular-nums">
                 <Clock className="h-3.5 w-3.5 text-muted-foreground" />
-                <span>{istTime}</span>
+                <span>{mounted && istTime ? istTime : '--:--:--'}</span>
                 <span className="text-[10px] text-muted-foreground">IST</span>
               </div>
             </div>
