@@ -21,6 +21,10 @@ export interface Indicators {
   avgVolume: number;
 }
 
+export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
+
+export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
+
 export interface Signal {
   id: string;
   stock: string;
@@ -31,6 +35,17 @@ export interface Signal {
   indicators: Indicators;
   timeframe: string;
   timestamp: number;
+  signalStrength: SignalStrength;
+  conditionsPassed?: string[];
+  conditionsFailed?: string[];
+}
+
+export interface ScanResult {
+  symbol: string;
+  signal: Signal | null;
+  buyConditions: string[];
+  sellConditions: string[];
+  reason: string;
 }
 
 export interface Trade {
@@ -111,4 +126,6 @@ export interface BotStateResponse {
   logs: BotLogEntry[];
   isConnected: boolean;
   liveDataEnabled: boolean;
+  marketStatus: MarketStatus;
+  lastScanResults: ScanResult[];
 }

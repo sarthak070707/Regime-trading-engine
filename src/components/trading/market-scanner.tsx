@@ -4,8 +4,8 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown } from 'lucide-react';
-import type { StockQuoteWithIndicators } from '@/lib/trading-store';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap } from 'lucide-react';
+import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
 
 const NSE_NAMES: Record<string, string> = {
   RELIANCE: 'Reliance Industries', SBIN: 'State Bank of India', TATASTEEL: 'Tata Steel',
@@ -17,84 +17,214 @@ const NSE_NAMES: Record<string, string> = {
   BANKBARODA: 'Bank of Baroda', PNB: 'PNB', IDFCFIRSTB: 'IDFC First Bank',
 };
 
-function IndicatorBar({ label, value, min, max, goodRange }: { label: string; value: number; min: number; max: number; goodRange?: [number, number] }) {
-  const percent = Math.max(0, Math.min(100, ((value - min) / (max - min)) * 100));
-  const isGood = goodRange ? (value >= goodRange[0] && value <= goodRange[1]) : false;
+function SparklineSVG({ data, positive }: { data: number[]; positive: boolean }) {
+  if (data.length < 2) return null;
+  const min = Math.min(...data);
+  const max = Math.max(...data);
+  const range = max - min || 1;
+  const w = 80;
+  const h = 28;
+  const step = w / (data.length - 1);
+
+  const points = data.map((v, i) => `${i * step},${h - ((v - min) / range) * h}`).join(' ');
+  const areaPoints = `0,${h} ${points} ${w},${h}`;
 
   return (
-    <div className="space-y-0.5">
-      <div className="flex items-center justify-between text-xs">
-        <span className="text-muted-foreground">{label}</span>
-        <span className={`font-mono ${isGood ? 'text-emerald-600 font-medium' : 'font-medium'}`}>{value.toFixed(2)}</span>
-      </div>
-      <div className="h-1 bg-muted rounded-full overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all duration-500 ${
-            isGood ? 'bg-emerald-500' : 'bg-amber-500'
-          }`}
-          style={{ width: `${percent}%` }}
+    <svg width={w} height={h} className="shrink-0">
+      <polygon
+        points={areaPoints}
+        fill={positive ? 'rgba(16,185,129,0.1)' : 'rgba(239,68,68,0.1)'}
+      />
+      <polyline
+        points={points}
+        fill="none"
+        stroke={positive ? '#10b981' : '#ef4444'}
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+    </svg>
+  );
+}
+
+function RSIArcGauge({ value }: { value: number }) {
+  const radius = 16;
+  const circumference = Math.PI * radius;
+  const percent = Math.max(0, Math.min(100, value));
+  const dashOffset = circumference - (percent / 100) * circumference;
+
+  let color = '#f59e0b';
+  if (value >= 55 && value <= 70) color = '#10b981';
+  else if (value > 70) color = '#ef4444';
+  else if (value < 30) color = '#10b981';
+
+  return (
+    <div className="relative w-12 h-7 flex items-end justify-center">
+      <svg width="40" height="22" viewBox="0 0 40 22">
+        <path
+          d="M 4 20 A 16 16 0 0 1 36 20"
+          fill="none"
+          stroke="currentColor"
+          className="text-muted/30"
+          strokeWidth="3"
+          strokeLinecap="round"
         />
-      </div>
+        <path
+          d="M 4 20 A 16 16 0 0 1 36 20"
+          fill="none"
+          stroke={color}
+          strokeWidth="3"
+          strokeLinecap="round"
+          strokeDasharray={`${circumference}`}
+          strokeDashoffset={dashOffset}
+          style={{ transition: 'stroke-dashoffset 0.5s ease' }}
+        />
+      </svg>
+      <span className="absolute -bottom-0 text-[10px] font-mono font-medium" style={{ color }}>
+        {value.toFixed(0)}
+      </span>
     </div>
   );
 }
 
-function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
-  const { quotes } = useTradingStore();
-  const quote = quotes.find(q => q.symbol === stock.symbol);
-  const name = NSE_NAMES[stock.symbol] || stock.symbol;
-  const isPositive = quote && quote.change >= 0;
+function VolumeBar({ current, avg }: { current: number; avg: number }) {
+  const avgNorm = Math.max(avg, 1);
+  const currentPct = Math.min(200, (current / avgNorm) * 100);
+  const isSpike = current > avg * 1.5;
 
   return (
-    <div className="p-3 rounded-lg border border-border/50 bg-card hover:border-border transition-colors">
-      <div className="flex items-center justify-between mb-2">
-        <div>
-          <span className="font-semibold text-sm">{stock.symbol}</span>
-          <p className="text-xs text-muted-foreground truncate max-w-[120px]">{name}</p>
+    <div className="flex items-center gap-1.5">
+      <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
+        <div
+          className={`h-full rounded-full transition-all duration-500 ${isSpike ? 'bg-amber-500' : 'bg-emerald-500'}`}
+          style={{ width: `${Math.min(100, currentPct / 2)}%` }}
+        />
+      </div>
+      <span className={`text-[10px] font-mono ${isSpike ? 'text-amber-600 font-medium' : 'text-muted-foreground'}`}>
+        {(current / 1000000).toFixed(1)}M
+      </span>
+    </div>
+  );
+}
+
+const strengthConfig: Record<SignalStrength, { label: string; color: string; bg: string }> = {
+  STRONG: { label: 'STRONG', color: 'text-emerald-700', bg: 'bg-emerald-500/15 border-emerald-500/30' },
+  MODERATE: { label: 'MODERATE', color: 'text-amber-700', bg: 'bg-amber-500/15 border-amber-500/30' },
+  WEAK: { label: 'WEAK', color: 'text-muted-foreground', bg: 'bg-muted/50 border-border/50' },
+};
+
+function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
+  const { quotes, recentSignals } = useTradingStore();
+  const quote = quotes.find(q => q.symbol === stock.symbol);
+  const name = NSE_NAMES[stock.symbol] || stock.symbol;
+  const isPositive = quote ? quote.change >= 0 : true;
+
+  const signal = recentSignals.find(s => s.stock === stock.symbol);
+  const signalStrength = stock.signalStrength || signal?.strength;
+  const signalType = stock.signalType || signal?.signalType;
+
+  const recentCloses = stock.recentCloses;
+
+  return (
+    <div className={`p-3 rounded-lg border transition-colors ${
+      signalType
+        ? signalType === 'BUY'
+          ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50'
+          : 'border-red-500/30 bg-red-500/5 hover:border-red-500/50'
+        : 'border-border/50 bg-card hover:border-border'
+    }`}>
+      {/* Header: Name + Price + Change */}
+      <div className="flex items-start justify-between mb-2">
+        <div className="min-w-0 flex-1">
+          <div className="flex items-center gap-1.5">
+            <span className="font-semibold text-sm">{stock.symbol}</span>
+            {signalType && (
+              <Badge
+                variant={signalType === 'BUY' ? 'default' : 'destructive'}
+                className={`text-[10px] px-1.5 py-0 h-4 ${
+                  signalType === 'BUY' ? 'bg-emerald-600' : 'bg-red-600'
+                }`}
+              >
+                {signalType}
+              </Badge>
+            )}
+          </div>
+          <p className="text-[11px] text-muted-foreground truncate">{name}</p>
         </div>
         {quote && (
-          <div className="text-right">
-            <p className="font-mono font-medium text-sm">₹{quote.price.toFixed(2)}</p>
-            <div className={`flex items-center gap-0.5 text-xs ${isPositive ? 'text-emerald-600' : 'text-red-500'}`}>
+          <div className="text-right shrink-0 ml-2">
+            <p className="font-mono font-bold text-base leading-tight">₹{quote.price.toFixed(2)}</p>
+            <div className={`flex items-center gap-0.5 text-xs font-medium ${isPositive ? 'text-emerald-600' : 'text-red-500'}`}>
               {isPositive ? <TrendingUp className="h-3 w-3" /> : <TrendingDown className="h-3 w-3" />}
               <span>{isPositive ? '+' : ''}{quote.changePercent.toFixed(2)}%</span>
             </div>
           </div>
         )}
       </div>
+
+      {/* Sparkline + RSI Gauge Row */}
+      {stock.indicators && (
+        <div className="flex items-center justify-between mb-2">
+          <div className="flex-1 min-w-0">
+            {recentCloses && recentCloses.length >= 2 ? (
+              <SparklineSVG data={recentCloses.slice(-20)} positive={isPositive} />
+            ) : (
+              <div className="h-7 flex items-center text-[10px] text-muted-foreground">No chart data</div>
+            )}
+          </div>
+          <div className="shrink-0 ml-2">
+            <RSIArcGauge value={stock.indicators.rsi} />
+          </div>
+        </div>
+      )}
+
+      {/* Indicators */}
       {stock.indicators ? (
-        <div className="space-y-2">
-          <IndicatorBar label="RSI" value={stock.indicators.rsi} min={0} max={100} goodRange={[55, 70]} />
-          <IndicatorBar label="ADX" value={stock.indicators.adx} min={0} max={60} goodRange={[20, 50]} />
-          <div className="grid grid-cols-2 gap-1.5 text-xs mt-1.5 pt-1.5 border-t border-border/50">
-            <div>
-              <span className="text-muted-foreground">EMA9: </span>
+        <div className="space-y-1.5">
+          {/* Signal Strength Badge */}
+          {signalStrength && (
+            <div className="flex items-center gap-1.5">
+              <Zap className="h-3 w-3 text-amber-500" />
+              <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${strengthConfig[signalStrength].bg} ${strengthConfig[signalStrength].color}`}>
+                {strengthConfig[signalStrength].label}
+              </Badge>
+            </div>
+          )}
+
+          {/* Key Indicators */}
+          <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">EMA9</span>
               <span className="font-mono font-medium">₹{stock.indicators.ema9.toFixed(1)}</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">EMA20: </span>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">EMA20</span>
               <span className="font-mono font-medium">₹{stock.indicators.ema20.toFixed(1)}</span>
             </div>
-            <div>
-              <span className="text-muted-foreground">+DI: </span>
-              <span className="font-mono font-medium">{stock.indicators.plusDI.toFixed(1)}</span>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">ADX</span>
+              <span className={`font-mono font-medium ${stock.indicators.adx >= 20 ? 'text-emerald-600' : 'text-muted-foreground'}`}>
+                {stock.indicators.adx.toFixed(1)}
+              </span>
             </div>
-            <div>
-              <span className="text-muted-foreground">-DI: </span>
-              <span className="font-mono font-medium">{stock.indicators.minusDI.toFixed(1)}</span>
+            <div className="flex justify-between">
+              <span className="text-muted-foreground">+DI/-DI</span>
+              <span className="font-mono font-medium">
+                {stock.indicators.plusDI.toFixed(0)}/{stock.indicators.minusDI.toFixed(0)}
+              </span>
             </div>
           </div>
-          <div className="flex items-center justify-between">
-            {stock.indicators.volumeSpike && (
-              <Badge variant="outline" className="text-xs bg-amber-500/10 text-amber-600 border-amber-500/20 h-5">
-                📊 Volume Spike
-              </Badge>
-            )}
-            {quote && (
-              <span className="text-xs text-muted-foreground ml-auto">
-                Vol: {(quote.volume / 1000000).toFixed(1)}M
-              </span>
-            )}
+
+          {/* Volume Bar */}
+          <div className="pt-1 border-t border-border/30">
+            <div className="flex items-center justify-between mb-0.5">
+              <span className="text-[10px] text-muted-foreground">Volume vs Avg</span>
+              {stock.indicators.volumeSpike && (
+                <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20">
+                  Spike
+                </Badge>
+              )}
+            </div>
+            <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
           </div>
         </div>
       ) : (
@@ -122,15 +252,18 @@ export function MarketScanner() {
             </Badge>
           )}
           {!isRunning && <span className="text-xs text-muted-foreground font-normal ml-auto">(Start bot to scan)</span>}
+          {isRunning && stockQuotes.length > 0 && (
+            <span className="text-xs text-muted-foreground ml-auto">{stockQuotes.length} stocks</span>
+          )}
         </CardTitle>
       </CardHeader>
       <CardContent className="p-2">
-        <ScrollArea className="h-[350px]">
+        <ScrollArea className="h-[400px]">
           {stockQuotes.length === 0 ? (
-            <div className="flex flex-col items-center justify-center h-[250px] text-muted-foreground">
-              <BarChart3 className="h-8 w-8 mb-2 opacity-50" />
-              <p className="text-sm">No market data</p>
-              <p className="text-xs">Start the bot to fetch live NSE data</p>
+            <div className="flex flex-col items-center justify-center h-[300px] text-muted-foreground">
+              <BarChart3 className="h-10 w-10 mb-3 opacity-40" />
+              <p className="text-sm font-medium">No market data</p>
+              <p className="text-xs mt-1">Start the bot to fetch live NSE data</p>
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 px-1">

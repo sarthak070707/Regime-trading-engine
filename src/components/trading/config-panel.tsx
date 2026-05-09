@@ -9,7 +9,7 @@ import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { Settings, Save, Plus, X, Radio } from 'lucide-react';
+import { Settings, Save, Plus, X, Radio, Database } from 'lucide-react';
 
 const NSE_SYMBOLS: Record<string, string> = {
   RELIANCE: 'Reliance Industries',
@@ -45,6 +45,9 @@ const SYMBOL_CATEGORIES = {
   'Mid Cap': ['TATASTEEL', 'WIPRO', 'AXISBANK', 'SUNPHARMA', 'HCLTECH', 'MARUTI', 'ADANIENT'],
   'High Beta': ['RPOWER', 'YESBANK', 'SUZLON', 'IFCI', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
 };
+
+const TIMEFRAMES = ['5m', '15m'] as const;
+type Timeframe = typeof TIMEFRAMES[number];
 
 export function ConfigPanel() {
   const { config } = useTradingStore();
@@ -85,6 +88,10 @@ export function ConfigPanel() {
     }
   };
 
+  const setTimeframe = (tf: Timeframe) => {
+    setLocalConfig({ ...localConfig, timeframe: tf });
+  };
+
   return (
     <Card className="border-border/50">
       <CardHeader className="pb-3">
@@ -97,6 +104,39 @@ export function ConfigPanel() {
         </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
+        {/* Data Source Indicator */}
+        <div className="flex items-center gap-2 p-2.5 rounded-lg bg-muted/40 border border-border/50">
+          <Database className="h-4 w-4 text-sky-600" />
+          <div className="flex-1 min-w-0">
+            <p className="text-xs font-medium">Yahoo Finance (NSE)</p>
+            <p className="text-[10px] text-muted-foreground">Real-time market data via Yahoo Finance v8 API</p>
+          </div>
+          <Badge variant="outline" className="text-[10px] gap-1 bg-emerald-500/10 text-emerald-600 border-emerald-500/20 shrink-0">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse" />
+            Active
+          </Badge>
+        </div>
+
+        {/* Timeframe Toggle */}
+        <div className="space-y-2">
+          <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Timeframe</p>
+          <div className="flex gap-2">
+            {TIMEFRAMES.map((tf) => (
+              <button
+                key={tf}
+                onClick={() => setTimeframe(tf)}
+                className={`flex-1 py-2 px-3 rounded-lg text-sm font-medium transition-all ${
+                  localConfig.timeframe === tf
+                    ? 'bg-primary text-primary-foreground shadow-sm'
+                    : 'bg-muted/50 text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                {tf}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* Risk Settings */}
         <div className="space-y-3">
           <p className="text-xs font-medium text-muted-foreground uppercase tracking-wider">Risk Management</p>

@@ -1,5 +1,5 @@
 import { calculateAllIndicators } from './indicators';
-import { runStrategy, isOppositeSignal } from './strategy';
+import { runDetailedStrategy, isOppositeSignal } from './strategy';
 import { RiskManager } from './risk-manager';
 import {
   fetchLiveQuotes,
@@ -10,7 +10,7 @@ import {
   getSymbolName,
   NSE_SYMBOLS,
 } from './market-data';
-import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats } from './types';
+import type { BotConfig, Trade, Signal, StockState, BotLogEntry, Candle, StockQuote, DailyStats, MarketStatus, ScanResult } from './types';
 
 // ============================================================
 // Persistent engine state (survives HMR via globalThis)
@@ -29,9 +29,13 @@ interface EngineState {
   scanTimer: ReturnType<typeof setInterval> | null;
   tickTimer: ReturnType<typeof setInterval> | null;
   liveDataEnabled: boolean;
+  lastScanResults: ScanResult[];
+  lastScanTime: number;
 }
 
 const GLOBAL_KEY = '__INTRADAY_BOT_ENGINE__' as const;
+
+const DEFAULT_WATCHLIST = ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY', 'ICICIBANK', 'TCS', 'WIPRO', 'AXISBANK', 'ADANIENT'];
 
 function getEngine(): EngineState {
   if (!(globalThis as any)[GLOBAL_KEY]) {
@@ -45,7 +49,7 @@ function getEngine(): EngineState {
         maxOpenTrades: 2,
         targetRatio: 2.0,
         squareOffTime: '15:15',
-        watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY'],
+        watchlist: [...DEFAULT_WATCHLIST],
       },
       riskManager: new RiskManager({
         capital: 10000,
@@ -55,7 +59,7 @@ function getEngine(): EngineState {
         maxOpenTrades: 2,
         targetRatio: 2.0,
         squareOffTime: '15:15',
-        watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY'],
+        watchlist: [...DEFAULT_WATCHLIST],
       }),
       stocks: new Map<string, StockState>(),
       activeTrades: [],
@@ -66,9 +70,32 @@ function getEngine(): EngineState {
       scanTimer: null,
       tickTimer: null,
       liveDataEnabled: true,
+      lastScanResults: [],
+      lastScanTime: 0,
     } satisfies EngineState;
   }
   return (globalThis as any)[GLOBAL_KEY];
+}
+
+// ============================================================
+// Market Status Helper
+// ============================================================
+
+function getMarketStatus(): MarketStatus {
+  const now = new Date();
+  // Convert to IST (UTC+5:30)
+  const istOffset = 5.5 * 60 * 60 * 1000;
+  const istTime = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
+  const hours = istTime.getHours();
+  const minutes = istTime.getMinutes();
+  const totalMinutes = hours * 60 + minutes;
+
+  // Pre-market: before 9:15 AM IST
+  if (totalMinutes < 9 * 60 + 15) return 'PRE_MARKET';
+  // Market open: 9:15 AM - 3:30 PM IST
+  if (totalMinutes <= 15 * 60 + 30) return 'OPEN';
+  // After market: after 3:30 PM IST
+  return 'CLOSED';
 }
 
 // ============================================================
@@ -187,7 +214,7 @@ async function refreshQuotes() {
 }
 
 // ============================================================
-// Price tick (runs every 5s)
+// Price tick (runs every 8s)
 // ============================================================
 
 async function runPriceTickAsync() {
@@ -208,13 +235,15 @@ function runPriceTick() {
 }
 
 // ============================================================
-// Scan cycle (runs every 20s)
+// Scan cycle (runs every 15s)
 // ============================================================
 
 async function runScanCycleAsync() {
   const engine = getEngine();
   if (!engine.isRunning) return;
-  addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks for signals...`);
+
+  const marketStatus = getMarketStatus();
+  addLog('INFO', `📊 Scanning ${engine.config.watchlist.length} stocks [Market: ${marketStatus}]...`);
 
   if (engine.riskManager.isSquareOffTime()) {
     squareOffAllTrades('MARKET_CLOSE');
@@ -226,9 +255,20 @@ async function runScanCycleAsync() {
     return;
   }
 
+  const scanResults: ScanResult[] = [];
+
   for (const symbol of engine.config.watchlist) {
     const state = engine.stocks.get(symbol);
-    if (!state) continue;
+    if (!state) {
+      scanResults.push({
+        symbol,
+        signal: null,
+        buyConditions: [],
+        sellConditions: [],
+        reason: 'Stock not initialized',
+      });
+      continue;
+    }
 
     try {
       const interval = engine.config.timeframe === '15m' ? '15m' : '5m';
@@ -250,9 +290,20 @@ async function runScanCycleAsync() {
       }
 
       state.indicators = calculateAllIndicators(state.candles);
-      if (!state.indicators) continue;
+      if (!state.indicators) {
+        const result: ScanResult = {
+          symbol,
+          signal: null,
+          buyConditions: [],
+          sellConditions: [],
+          reason: 'Insufficient data for indicators',
+        };
+        scanResults.push(result);
+        addLog('INFO', `  ${getSymbolName(symbol)} (${symbol}): Insufficient data for indicators`);
+        continue;
+      }
 
-      const result = runStrategy(
+      const result = runDetailedStrategy(
         symbol,
         state.currentPrice,
         state.indicators,
@@ -261,20 +312,37 @@ async function runScanCycleAsync() {
         state.lastSignal?.signalType || null
       );
 
+      scanResults.push(result);
+
       if (result.signal) {
         state.lastSignal = result.signal;
         engine.recentSignals.unshift(result.signal);
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
-        addLog('SIGNAL', `🟢 ${result.signal.signalType} signal for ${symbol} at ₹${result.signal.entryPrice}`, result.reason);
+        addLog('SIGNAL', `🟢 ${result.signal.signalType} [${result.signal.signalStrength}] signal for ${symbol} at ₹${result.signal.entryPrice}`, result.reason);
         tryExecuteTrade(result.signal);
+      } else {
+        // Log why no signal was generated for this stock
+        addLog('INFO', `  ${getSymbolName(symbol)} (${symbol}): No signal — ${result.reason}`);
       }
 
       monitorTradesForStock(symbol, state.currentPrice);
 
     } catch (error) {
+      const result: ScanResult = {
+        symbol,
+        signal: null,
+        buyConditions: [],
+        sellConditions: [],
+        reason: `Scan error: ${error}`,
+      };
+      scanResults.push(result);
       addLog('ERROR', `Scan failed for ${symbol}: ${error}`);
     }
   }
+
+  // Update last scan results
+  engine.lastScanResults = scanResults;
+  engine.lastScanTime = Date.now();
 }
 
 function runScanCycle() {
@@ -309,7 +377,7 @@ function tryExecuteTrade(signal: Signal) {
     quantity, status: 'OPEN', entryTime: Date.now(),
   };
   engine.activeTrades.push(trade);
-  addLog('TRADE', `📈 OPENED ${trade.signalType} ${trade.quantity} ${trade.stock} @ ₹${trade.entryPrice}`);
+  addLog('TRADE', `📈 OPENED ${trade.signalType} [${signal.signalStrength}] ${trade.quantity} ${trade.stock} @ ₹${trade.entryPrice}`);
 }
 
 function monitorTradesForStock(symbol: string, currentPrice: number) {
@@ -356,8 +424,8 @@ export function startBot(): boolean {
   if (engine.isRunning) return false;
   engine.isRunning = true;
   initializeStocks();
-  engine.tickTimer = setInterval(runPriceTick, 5000);
-  engine.scanTimer = setInterval(runScanCycle, 20000);
+  engine.tickTimer = setInterval(runPriceTick, 8000);  // 8s tick interval
+  engine.scanTimer = setInterval(runScanCycle, 15000); // 15s scan interval
   runPriceTick();
   setTimeout(runScanCycle, 5000);
   addLog('INFO', '🤖 Bot started! Fetching live NSE data from Yahoo Finance...');
@@ -378,20 +446,44 @@ export function stopBot(): boolean {
 
 export function getBotState() {
   const engine = getEngine();
+
+  // Enrich stock quotes with signal data and recent closes
+  const stockQuotes = Array.from(engine.stocks.entries()).map(([symbol, s]) => {
+    const lastSignal = engine.recentSignals.find(sig => sig.stock === symbol);
+    return {
+      symbol,
+      price: s.currentPrice,
+      indicators: s.indicators,
+      recentCloses: s.candles.slice(-20).map(c => c.close),
+      signalType: lastSignal?.signalType as ('BUY' | 'SELL' | undefined),
+      signalStrength: lastSignal?.signalStrength as (import('./types').SignalStrength | undefined),
+    };
+  });
+
+  // Enrich signals with strength alias (for frontend compatibility)
+  const recentSignals = engine.recentSignals.slice(0, 20).map(signal => ({
+    ...signal,
+    strength: signal.signalStrength,
+    conditionsPassed: signal.conditionsPassed || [],
+    conditionsFailed: signal.conditionsFailed || [],
+  }));
+
   return {
     isRunning: engine.isRunning,
     config: engine.config,
     activeTrades: [...engine.activeTrades],
-    recentSignals: engine.recentSignals.slice(0, 20),
+    recentSignals,
     dailyStats: engine.riskManager.getDailyStats(),
-    stockQuotes: Array.from(engine.stocks.entries()).map(([symbol, s]) => ({
-      symbol, price: s.currentPrice, indicators: s.indicators,
-    })),
+    stockQuotes,
     quotes: [...engine.latestQuotes],
     closedTrades: engine.closedTrades.slice(0, 50),
     logs: engine.logs.slice(0, 50),
     isConnected: true,
     liveDataEnabled: engine.liveDataEnabled,
+    marketStatus: getMarketStatus(),
+    scanResults: engine.lastScanResults,
+    lastScanTime: engine.lastScanTime || 0,
+    scanCycleSeconds: 15,
   };
 }
 
@@ -448,4 +540,39 @@ export function resetDailyStats() {
 
 export function isLiveDataEnabled() {
   return getEngine().liveDataEnabled;
+}
+
+export function resetEngine() {
+  const engine = getEngine();
+  // Stop the bot first
+  if (engine.isRunning) {
+    if (engine.scanTimer) clearInterval(engine.scanTimer);
+    if (engine.tickTimer) clearInterval(engine.tickTimer);
+    squareOffAllTrades('ENGINE_RESET');
+  }
+  // Clear all state
+  engine.isRunning = false;
+  engine.stocks.clear();
+  engine.activeTrades = [];
+  engine.closedTrades = [];
+  engine.recentSignals = [];
+  engine.logs = [];
+  engine.latestQuotes = [];
+  engine.scanTimer = null;
+  engine.tickTimer = null;
+  engine.lastScanResults = [];
+  engine.lastScanTime = 0;
+  engine.liveDataEnabled = true;
+  engine.config = {
+    capital: 10000,
+    riskPerTrade: 1.0,
+    timeframe: '5m',
+    dailyLossLimit: 3.0,
+    maxOpenTrades: 2,
+    targetRatio: 2.0,
+    squareOffTime: '15:15',
+    watchlist: [...DEFAULT_WATCHLIST],
+  };
+  engine.riskManager = new RiskManager(engine.config);
+  addLog('INFO', '🔄 Engine reset complete. Ready for fresh start.');
 }

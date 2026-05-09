@@ -23,6 +23,8 @@ export interface Indicators {
   avgVolume: number;
 }
 
+export type SignalStrength = 'STRONG' | 'MODERATE' | 'WEAK';
+
 export interface Signal {
   id: string;
   stock: string;
@@ -33,6 +35,10 @@ export interface Signal {
   indicators: Indicators;
   timeframe: string;
   timestamp: number;
+  signalStrength: SignalStrength;
+  strength?: SignalStrength;
+  conditionsPassed?: string[];
+  conditionsFailed?: string[];
 }
 
 export interface Trade {
@@ -86,6 +92,19 @@ export interface StockQuoteWithIndicators {
   symbol: string;
   price: number;
   indicators: Indicators | null;
+  recentCloses?: number[];
+  signalType?: 'BUY' | 'SELL';
+  signalStrength?: SignalStrength;
+}
+
+export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
+
+export interface ScanResult {
+  symbol: string;
+  signal: Signal | null;
+  buyConditions: string[];
+  sellConditions: string[];
+  reason: string;
 }
 
 export interface BotState {
@@ -100,6 +119,10 @@ export interface BotState {
   liveDataEnabled: boolean;
   quotes: StockQuote[];
   closedTrades: Trade[];
+  marketStatus: MarketStatus;
+  scanResults: ScanResult[];
+  lastScanTime: number;
+  scanCycleSeconds: number;
 }
 
 interface TradingStore extends BotState {
@@ -123,7 +146,7 @@ const initialState: BotState = {
     maxOpenTrades: 2,
     targetRatio: 2.0,
     squareOffTime: '15:15',
-    watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY'],
+    watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY', 'ICICIBANK', 'TCS', 'WIPRO', 'AXISBANK', 'ADANIENT'],
   },
   activeTrades: [],
   recentSignals: [],
@@ -142,6 +165,10 @@ const initialState: BotState = {
   liveDataEnabled: true,
   quotes: [],
   closedTrades: [],
+  marketStatus: 'CLOSED' as MarketStatus,
+  scanResults: [],
+  lastScanTime: 0,
+  scanCycleSeconds: 15,
 };
 
 export const useTradingStore = create<TradingStore>((set) => ({

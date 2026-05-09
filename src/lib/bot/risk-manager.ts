@@ -64,8 +64,12 @@ export class RiskManager {
 
   isSquareOffTime(): boolean {
     const now = new Date();
+    // Convert to IST (UTC+5:30)
+    const istOffset = 5.5 * 60 * 60 * 1000;
+    const ist = new Date(now.getTime() + istOffset + now.getTimezoneOffset() * 60 * 1000);
     const [sqHours, sqMinutes] = this.config.squareOffTime.split(':').map(Number);
-    return now.getHours() > sqHours || (now.getHours() === sqHours && now.getMinutes() >= sqMinutes);
+    const istTotalMinutes = ist.getHours() * 60 + ist.getMinutes();
+    return istTotalMinutes >= sqHours * 60 + sqMinutes;
   }
 
   recordTradeResult(pnl: number) {

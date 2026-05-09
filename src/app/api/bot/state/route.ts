@@ -1,5 +1,5 @@
 import { NextResponse } from 'next/server';
-import { getBotState } from '@/lib/bot/engine';
+import { getBotState, resetEngine } from '@/lib/bot/engine';
 
 export async function GET() {
   try {

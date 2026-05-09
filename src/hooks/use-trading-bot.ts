@@ -94,5 +94,17 @@ export function useTradingBot() {
     await updateConfig({ watchlist });
   };
 
-  return { startBot, stopBot, updateConfig, closeTrade, updateWatchlist };
+  const resetBot = async () => {
+    try {
+      const res = await fetch('/api/bot/reset', { method: 'POST' });
+      if (res.ok) {
+        const data = await res.json();
+        setBotState(data);
+      }
+    } catch (error) {
+      console.error('Failed to reset bot:', error);
+    }
+  };
+
+  return { startBot, stopBot, updateConfig, closeTrade, updateWatchlist, resetBot };
 }
