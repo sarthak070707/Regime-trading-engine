@@ -113,7 +113,7 @@ export function calculateAllIndicators(candles: Candle[]): Indicators | null {
   const { adx, plusDI, minusDI } = calculateADXDMI(candles);
   const currentVolume = volumes[volumes.length - 1];
   const avgVolume = calculateAvgVolume(volumes);
-  const volumeSpike = currentVolume > avgVolume * 1.2;
+  const volumeSpike = currentVolume > avgVolume * 1.1;
 
   return {
     rsi: Math.round(rsi * 100) / 100,

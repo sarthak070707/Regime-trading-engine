@@ -29,3 +29,42 @@ Stage Summary:
 - Square-off time now correctly uses IST timezone
 - Engine reset endpoint allows clearing stale state between code changes
 - Lint passes with zero errors
+
+---
+Task ID: 3
+Agent: Main Agent
+Task: Fix signal generation for user-selected stocks — relax conditions, fix watchlist filtering, add cooldown
+
+Work Log:
+- Identified root causes: strategy too strict (5/6 conditions, ADX>18), permanent signal blocking, scanner showing all stocks ever added
+- Updated types.ts: Added lastSignalTimestamp to StockState for cooldown tracking
+- Updated indicators.ts: Lowered volume spike threshold from 1.2x to 1.1x
+- Rewrote strategy.ts:
+  - Lowered MIN_CONDITIONS_FOR_SIGNAL from 5 to 4
+  - Lowered MIN_CORE_CONDITIONS from 4 to 3
+  - Lowered ADX threshold from 18 to 15
+  - Changed RSI thresholds from 50/50 to 48/52
+  - Replaced permanent signal blocking with 5-minute cooldown
+  - Cooldown only blocks same-direction signals, opposite always allowed
+  - After cooldown expires, fresh signals can be generated
+- Updated engine.ts:
+  - Filter stockQuotes to only show current watchlist stocks (not all ever-added)
+  - Pass lastSignalTimestamp to runDetailedStrategy for cooldown
+  - Set lastSignalTimestamp when signals are generated
+  - Reset lastSignalTimestamp when trades close
+  - Add proper stock removal when removed from watchlist
+  - Filter recentSignals and scanResults when watchlist changes
+- Updated market-scanner.tsx:
+  - Sort stocks: signals first, near-signals second, then by condition count
+  - Show amber "3/6 BUY" badge for near-signal stocks
+  - Color-coded indicators (green/red for bullish/bearish)
+  - Show scan reason text below condition bars
+  - Updated ADX threshold display to match new 15 level
+
+Stage Summary:
+- All 10 watchlist stocks now generate signals (was 0-1 before)
+- Signals: RELIANCE BUY STRONG (6/6), INFY BUY STRONG (6/6), TATASTEEL SELL MODERATE (6/6), etc.
+- Cooldown system working: same-direction signals blocked for 5 min, then re-allowed
+- Scanner only shows current watchlist stocks (not random stale ones)
+- Stocks removed from watchlist are cleaned up from the engine
+- Lint passes with zero errors

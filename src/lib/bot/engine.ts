@@ -145,6 +145,7 @@ async function initializeStocksAsync() {
         indicators,
         currentPrice: candles[candles.length - 1].close,
         lastSignal: null,
+        lastSignalTimestamp: 0,
       });
     }
   }
@@ -174,6 +175,7 @@ function initializeStocks() {
           indicators: calculateAllIndicators(candles),
           currentPrice: candles[candles.length - 1].close,
           lastSignal: null,
+          lastSignalTimestamp: 0,
         });
         addLog('WARN', `Initialized ${symbol} with fallback data`);
       }
@@ -312,13 +314,15 @@ async function runScanCycleAsync() {
         state.indicators,
         state.candles,
         engine.config.targetRatio,
-        state.lastSignal?.signalType || null
+        state.lastSignal?.signalType || null,
+        state.lastSignalTimestamp || 0
       );
 
       scanResults.push(result);
 
       if (result.signal) {
         state.lastSignal = result.signal;
+        state.lastSignalTimestamp = Date.now(); // Track when signal was generated for cooldown
         engine.recentSignals.unshift(result.signal);
         if (engine.recentSignals.length > 50) engine.recentSignals.pop();
         addLog('SIGNAL', `🟢 ${result.signal.signalType} [${result.signal.signalStrength}] signal for ${symbol} at ₹${result.signal.entryPrice}`, result.reason);
@@ -428,6 +432,7 @@ function closeTrade(trade: Trade, exitPrice: number, reason: string) {
   const stockState = engine.stocks.get(trade.stock);
   if (stockState) {
     stockState.lastSignal = null;
+    stockState.lastSignalTimestamp = 0; // Reset cooldown so fresh signals can be generated
   }
   const emoji = pnl >= 0 ? '💰' : '💸';
   addLog('TRADE', `${emoji} CLOSED ${trade.signalType} ${trade.stock} @ ₹${exitPrice} | P&L: ₹${pnl} (${pnlPercent}%) | Reason: ${reason}`);
@@ -473,18 +478,21 @@ export function stopBot(): boolean {
 export function getBotState() {
   const engine = getEngine();
 
-  // Enrich stock quotes with signal data and recent closes
-  const stockQuotes = Array.from(engine.stocks.entries()).map(([symbol, s]) => {
-    const lastSignal = engine.recentSignals.find(sig => sig.stock === symbol);
-    return {
-      symbol,
-      price: s.currentPrice,
-      indicators: s.indicators,
-      recentCloses: s.candles.slice(-20).map(c => c.close),
-      signalType: lastSignal?.signalType as ('BUY' | 'SELL' | undefined),
-      signalStrength: lastSignal?.signalStrength as (import('./types').SignalStrength | undefined),
-    };
-  });
+  // Only show stocks that are in the CURRENT watchlist (not all ever-added stocks)
+  const watchlistSet = new Set(engine.config.watchlist);
+  const stockQuotes = Array.from(engine.stocks.entries())
+    .filter(([symbol]) => watchlistSet.has(symbol))
+    .map(([symbol, s]) => {
+      const lastSignal = engine.recentSignals.find(sig => sig.stock === symbol);
+      return {
+        symbol,
+        price: s.currentPrice,
+        indicators: s.indicators,
+        recentCloses: s.candles.slice(-20).map(c => c.close),
+        signalType: lastSignal?.signalType as ('BUY' | 'SELL' | undefined),
+        signalStrength: lastSignal?.signalStrength as (import('./types').SignalStrength | undefined),
+      };
+    });
 
   // Enrich signals with strength alias (for frontend compatibility)
   const recentSignals = engine.recentSignals.slice(0, 20).map(signal => ({
@@ -519,8 +527,10 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
   engine.riskManager.updateConfig(engine.config);
   addLog('INFO', 'Configuration updated');
   if (newConfig.watchlist) {
+    // Add new symbols to the engine
     for (const symbol of newConfig.watchlist) {
       if (!engine.stocks.has(symbol)) {
+        addLog('INFO', `📊 Adding ${getSymbolName(symbol)} (${symbol}) to scan list...`);
         fetchHistoricalCandles(symbol, engine.config.timeframe === '15m' ? '15m' : '5m', '5d')
           .then(candles => {
             engine.stocks.set(symbol, {
@@ -529,19 +539,38 @@ export function updateBotConfig(newConfig: Partial<BotConfig>) {
               indicators: calculateAllIndicators(candles),
               currentPrice: candles[candles.length - 1].close,
               lastSignal: null,
+              lastSignalTimestamp: 0,
             });
-            addLog('INFO', `✅ Added ${getSymbolName(symbol)} with ${candles.length} live candles`);
+            addLog('INFO', `✅ Added ${getSymbolName(symbol)} with ${candles.length} live candles — ready for scanning`);
           })
           .catch(() => {
             const candles = generateHistoricalCandles(symbol, 60);
             engine.stocks.set(symbol, {
               symbol, candles, indicators: calculateAllIndicators(candles),
-              currentPrice: candles[candles.length - 1].close, lastSignal: null,
+              currentPrice: candles[candles.length - 1].close, lastSignal: null, lastSignalTimestamp: 0,
             });
             addLog('WARN', `⚠️ Added ${symbol} with fallback data`);
           });
       }
     }
+
+    // Remove stocks that are no longer in the watchlist
+    const newWatchlistSet = new Set(newConfig.watchlist);
+    for (const [symbol, state] of engine.stocks.entries()) {
+      if (!newWatchlistSet.has(symbol)) {
+        // Don't remove if there's an active trade for this stock
+        const hasActiveTrade = engine.activeTrades.some(t => t.stock === symbol);
+        if (!hasActiveTrade) {
+          engine.stocks.delete(symbol);
+          addLog('INFO', `Removed ${symbol} from scan list`);
+        }
+      }
+    }
+
+    // Filter recentSignals to only include watchlist stocks
+    engine.recentSignals = engine.recentSignals.filter(s => newWatchlistSet.has(s.stock));
+    // Filter scanResults to only include watchlist stocks
+    engine.lastScanResults = engine.lastScanResults.filter(r => newWatchlistSet.has(r.symbol));
   }
 }
 

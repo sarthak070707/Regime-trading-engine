@@ -4,7 +4,7 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown, Zap } from 'lucide-react';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Clock } from 'lucide-react';
 import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
 
 const NSE_NAMES: Record<string, string> = {
@@ -15,6 +15,9 @@ const NSE_NAMES: Record<string, string> = {
   SUNPHARMA: 'Sun Pharma', HCLTECH: 'HCL Technologies', RPOWER: 'Reliance Power',
   YESBANK: 'Yes Bank', SUZLON: 'Suzlon Energy', IFCI: 'IFCI Ltd', NMDC: 'NMDC Ltd',
   BANKBARODA: 'Bank of Baroda', PNB: 'PNB', IDFCFIRSTB: 'IDFC First Bank',
+  TECHM: 'Tech Mahindra', LT: 'L&T', ONGC: 'ONGC', NTPC: 'NTPC',
+  POWERGRID: 'Power Grid', HINDALCO: 'Hindalco', DRREDDY: "Dr Reddy's",
+  CIPLA: 'Cipla', ITC: 'ITC', HINDUNILVR: 'Hindustan Unilever', TITAN: 'Titan',
 };
 
 function SparklineSVG({ data, positive }: { data: number[]; positive: boolean }) {
@@ -89,7 +92,7 @@ function RSIArcGauge({ value }: { value: number }) {
 function VolumeBar({ current, avg }: { current: number; avg: number }) {
   const avgNorm = Math.max(avg, 1);
   const currentPct = Math.min(200, (current / avgNorm) * 100);
-  const isSpike = current > avg * 1.5;
+  const isSpike = current > avg * 1.1;
 
   return (
     <div className="flex items-center gap-1.5">
@@ -126,8 +129,15 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const scanResult = scanResults.find(r => r.symbol === stock.symbol);
   const buyConditionsMet = scanResult?.buyConditions?.length ?? 0;
   const sellConditionsMet = scanResult?.sellConditions?.length ?? 0;
+  const scanReason = scanResult?.reason ?? '';
 
   const recentCloses = stock.recentCloses;
+
+  // Determine how close to a signal we are
+  const maxConditions = Math.max(buyConditionsMet, sellConditionsMet);
+  const isNearSignal = maxConditions >= 3;
+  const signalDirection = buyConditionsMet >= sellConditionsMet ? 'BUY' : 'SELL';
+  const conditionsForDirection = signalDirection === 'BUY' ? buyConditionsMet : sellConditionsMet;
 
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
@@ -135,7 +145,9 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
         ? signalType === 'BUY'
           ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50'
           : 'border-red-500/30 bg-red-500/5 hover:border-red-500/50'
-        : 'border-border/50 bg-card hover:border-border'
+        : isNearSignal
+          ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+          : 'border-border/50 bg-card hover:border-border'
     }`}>
       {/* Header: Name + Price + Change */}
       <div className="flex items-start justify-between mb-2">
@@ -150,6 +162,14 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                 }`}
               >
                 {signalType}
+              </Badge>
+            )}
+            {!signalType && isNearSignal && (
+              <Badge
+                variant="outline"
+                className="text-[10px] px-1.5 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20"
+              >
+                {conditionsForDirection}/6 {signalDirection}
               </Badge>
             )}
           </div>
@@ -199,7 +219,9 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
           <div className="grid grid-cols-2 gap-x-3 gap-y-0.5 text-[11px]">
             <div className="flex justify-between">
               <span className="text-muted-foreground">EMA9</span>
-              <span className="font-mono font-medium">₹{stock.indicators.ema9.toFixed(1)}</span>
+              <span className={`font-mono font-medium ${stock.indicators.ema9 > stock.indicators.ema20 ? 'text-emerald-600' : 'text-red-500'}`}>
+                ₹{stock.indicators.ema9.toFixed(1)}
+              </span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">EMA20</span>
@@ -207,13 +229,13 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">ADX</span>
-              <span className={`font-mono font-medium ${stock.indicators.adx >= 20 ? 'text-emerald-600' : 'text-muted-foreground'}`}>
+              <span className={`font-mono font-medium ${stock.indicators.adx >= 15 ? 'text-emerald-600' : 'text-muted-foreground'}`}>
                 {stock.indicators.adx.toFixed(1)}
               </span>
             </div>
             <div className="flex justify-between">
               <span className="text-muted-foreground">+DI/-DI</span>
-              <span className="font-mono font-medium">
+              <span className={`font-mono font-medium ${stock.indicators.plusDI > stock.indicators.minusDI ? 'text-emerald-600' : 'text-red-500'}`}>
                 {stock.indicators.plusDI.toFixed(0)}/{stock.indicators.minusDI.toFixed(0)}
               </span>
             </div>
@@ -233,13 +255,13 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
           </div>
 
           {/* Signal Readiness Bars */}
-          {buyConditionsMet > 0 || sellConditionsMet > 0 ? (
+          {(buyConditionsMet > 0 || sellConditionsMet > 0) ? (
             <div className="pt-1 border-t border-border/30 space-y-1">
               <div className="flex items-center gap-2">
                 <span className="text-[10px] text-emerald-600 w-7">BUY</span>
                 <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-500 ${buyConditionsMet >= 5 ? 'bg-emerald-500' : buyConditionsMet >= 4 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                    className={`h-full rounded-full transition-all duration-500 ${buyConditionsMet >= 4 ? 'bg-emerald-500' : buyConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
                     style={{ width: `${(buyConditionsMet / 6) * 100}%` }}
                   />
                 </div>
@@ -249,12 +271,18 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                 <span className="text-[10px] text-red-500 w-7">SELL</span>
                 <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
                   <div
-                    className={`h-full rounded-full transition-all duration-500 ${sellConditionsMet >= 5 ? 'bg-red-500' : sellConditionsMet >= 4 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
+                    className={`h-full rounded-full transition-all duration-500 ${sellConditionsMet >= 4 ? 'bg-red-500' : sellConditionsMet >= 3 ? 'bg-amber-500' : 'bg-muted-foreground/30'}`}
                     style={{ width: `${(sellConditionsMet / 6) * 100}%` }}
                   />
                 </div>
                 <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{sellConditionsMet}/6</span>
               </div>
+              {/* Scan reason */}
+              {scanReason && !signalType && (
+                <p className="text-[10px] text-muted-foreground truncate pt-0.5" title={scanReason}>
+                  {scanReason}
+                </p>
+              )}
             </div>
           ) : null}
         </div>
@@ -269,7 +297,19 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
 }
 
 export function MarketScanner() {
-  const { stockQuotes, isRunning, quotes } = useTradingStore();
+  const { stockQuotes, isRunning, quotes, scanResults } = useTradingStore();
+
+  // Sort stocks: signals first, then near-signals, then by condition count
+  const sortedStocks = [...stockQuotes].sort((a, b) => {
+    const aScan = scanResults.find(r => r.symbol === a.symbol);
+    const bScan = scanResults.find(r => r.symbol === b.symbol);
+    const aSignal = a.signalType ? 2 : (aScan && Math.max(aScan.buyConditions.length, aScan.sellConditions.length) >= 3 ? 1 : 0);
+    const bSignal = b.signalType ? 2 : (bScan && Math.max(bScan.buyConditions.length, bScan.sellConditions.length) >= 3 ? 1 : 0);
+    if (aSignal !== bSignal) return bSignal - aSignal;
+    const aMax = aScan ? Math.max(aScan.buyConditions.length, aScan.sellConditions.length) : 0;
+    const bMax = bScan ? Math.max(bScan.buyConditions.length, bScan.sellConditions.length) : 0;
+    return bMax - aMax;
+  });
 
   return (
     <Card className="border-border/50">
@@ -298,7 +338,7 @@ export function MarketScanner() {
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 px-1">
-              {stockQuotes.map((stock) => (
+              {sortedStocks.map((stock) => (
                 <StockCard key={stock.symbol} stock={stock} />
               ))}
             </div>

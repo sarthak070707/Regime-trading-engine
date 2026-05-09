@@ -112,6 +112,7 @@ export interface StockState {
   indicators: Indicators | null;
   currentPrice: number;
   lastSignal: Signal | null;
+  lastSignalTimestamp: number; // timestamp when last signal was generated (for cooldown)
 }
 
 export interface BotStateResponse {
