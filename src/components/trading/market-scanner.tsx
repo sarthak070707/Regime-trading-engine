@@ -4,7 +4,7 @@ import { useTradingStore } from '@/lib/trading-store';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { ScrollArea } from '@/components/ui/scroll-area';
 import { Badge } from '@/components/ui/badge';
-import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Clock } from 'lucide-react';
+import { BarChart3, Radio, TrendingUp, TrendingDown, Zap, Eye, Target } from 'lucide-react';
 import type { StockQuoteWithIndicators, SignalStrength } from '@/lib/trading-store';
 
 const NSE_NAMES: Record<string, string> = {
@@ -18,6 +18,8 @@ const NSE_NAMES: Record<string, string> = {
   TECHM: 'Tech Mahindra', LT: 'L&T', ONGC: 'ONGC', NTPC: 'NTPC',
   POWERGRID: 'Power Grid', HINDALCO: 'Hindalco', DRREDDY: "Dr Reddy's",
   CIPLA: 'Cipla', ITC: 'ITC', HINDUNILVR: 'Hindustan Unilever', TITAN: 'Titan',
+  ASHOKLEY: 'Ashok Leyland', BHARTIARTL: 'Bharti Airtel', TATAMOTORS: 'Tata Motors',
+  BAJAJFINSV: 'Bajaj Finserv', HINDZINC: 'Hindustan Zinc',
 };
 
 function SparklineSVG({ data, positive }: { data: number[]; positive: boolean }) {
@@ -63,28 +65,10 @@ function RSIArcGauge({ value }: { value: number }) {
   return (
     <div className="relative w-12 h-7 flex items-end justify-center">
       <svg width="40" height="22" viewBox="0 0 40 22">
-        <path
-          d="M 4 20 A 16 16 0 0 1 36 20"
-          fill="none"
-          stroke="currentColor"
-          className="text-muted/30"
-          strokeWidth="3"
-          strokeLinecap="round"
-        />
-        <path
-          d="M 4 20 A 16 16 0 0 1 36 20"
-          fill="none"
-          stroke={color}
-          strokeWidth="3"
-          strokeLinecap="round"
-          strokeDasharray={`${circumference}`}
-          strokeDashoffset={dashOffset}
-          style={{ transition: 'stroke-dashoffset 0.5s ease' }}
-        />
+        <path d="M 4 20 A 16 16 0 0 1 36 20" fill="none" stroke="currentColor" className="text-muted/30" strokeWidth="3" strokeLinecap="round" />
+        <path d="M 4 20 A 16 16 0 0 1 36 20" fill="none" stroke={color} strokeWidth="3" strokeLinecap="round" strokeDasharray={`${circumference}`} strokeDashoffset={dashOffset} style={{ transition: 'stroke-dashoffset 0.5s ease' }} />
       </svg>
-      <span className="absolute -bottom-0 text-[10px] font-mono font-medium" style={{ color }}>
-        {value.toFixed(0)}
-      </span>
+      <span className="absolute -bottom-0 text-[10px] font-mono font-medium" style={{ color }}>{value.toFixed(0)}</span>
     </div>
   );
 }
@@ -97,10 +81,7 @@ function VolumeBar({ current, avg }: { current: number; avg: number }) {
   return (
     <div className="flex items-center gap-1.5">
       <div className="flex-1 h-1.5 bg-muted rounded-full overflow-hidden">
-        <div
-          className={`h-full rounded-full transition-all duration-500 ${isSpike ? 'bg-amber-500' : 'bg-emerald-500'}`}
-          style={{ width: `${Math.min(100, currentPct / 2)}%` }}
-        />
+        <div className={`h-full rounded-full transition-all duration-500 ${isSpike ? 'bg-amber-500' : 'bg-emerald-500'}`} style={{ width: `${Math.min(100, currentPct / 2)}%` }} />
       </div>
       <span className={`text-[10px] font-mono ${isSpike ? 'text-amber-600 font-medium' : 'text-muted-foreground'}`}>
         {(current / 1000000).toFixed(1)}M
@@ -116,7 +97,7 @@ const strengthConfig: Record<SignalStrength, { label: string; color: string; bg:
 };
 
 function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
-  const { quotes, recentSignals, scanResults } = useTradingStore();
+  const { quotes, recentSignals, scanResults, activeTrades } = useTradingStore();
   const quote = quotes.find(q => q.symbol === stock.symbol);
   const name = NSE_NAMES[stock.symbol] || stock.symbol;
   const isPositive = quote ? quote.change >= 0 : true;
@@ -124,6 +105,10 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const signal = recentSignals.find(s => s.stock === stock.symbol);
   const signalStrength = stock.signalStrength || signal?.strength;
   const signalType = stock.signalType || signal?.signalType;
+  const shouldOpenTrade = stock.shouldOpenTrade ?? signal?.shouldOpenTrade;
+
+  // Check if there's an active trade for this stock
+  const hasActiveTrade = activeTrades.some(t => t.stock === stock.symbol);
 
   // Get scan result for condition counts
   const scanResult = scanResults.find(r => r.symbol === stock.symbol);
@@ -132,27 +117,26 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
   const scanReason = scanResult?.reason ?? '';
 
   const recentCloses = stock.recentCloses;
-
-  // Determine how close to a signal we are
   const maxConditions = Math.max(buyConditionsMet, sellConditionsMet);
-  const isNearSignal = maxConditions >= 3;
-  const signalDirection = buyConditionsMet >= sellConditionsMet ? 'BUY' : 'SELL';
-  const conditionsForDirection = signalDirection === 'BUY' ? buyConditionsMet : sellConditionsMet;
 
   return (
     <div className={`p-3 rounded-lg border transition-colors ${
-      signalType
+      hasActiveTrade
         ? signalType === 'BUY'
-          ? 'border-emerald-500/30 bg-emerald-500/5 hover:border-emerald-500/50'
-          : 'border-red-500/30 bg-red-500/5 hover:border-red-500/50'
-        : isNearSignal
-          ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
-          : 'border-border/50 bg-card hover:border-border'
+          ? 'border-emerald-500/40 bg-emerald-500/8 ring-1 ring-emerald-500/20'
+          : 'border-red-500/40 bg-red-500/8 ring-1 ring-red-500/20'
+        : signalType
+          ? signalType === 'BUY'
+            ? 'border-emerald-500/25 bg-emerald-500/4 hover:border-emerald-500/45'
+            : 'border-red-500/25 bg-red-500/4 hover:border-red-500/45'
+          : maxConditions >= 3
+            ? 'border-amber-500/20 bg-amber-500/5 hover:border-amber-500/40'
+            : 'border-border/50 bg-card hover:border-border'
     }`}>
       {/* Header: Name + Price + Change */}
       <div className="flex items-start justify-between mb-2">
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-1.5">
+          <div className="flex items-center gap-1.5 flex-wrap">
             <span className="font-semibold text-sm">{stock.symbol}</span>
             {signalType && (
               <Badge
@@ -164,12 +148,25 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                 {signalType}
               </Badge>
             )}
-            {!signalType && isNearSignal && (
+            {/* TRADE or WATCH badge */}
+            {signalType && (
               <Badge
                 variant="outline"
-                className="text-[10px] px-1.5 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20"
+                className={`text-[10px] px-1.5 py-0 h-4 ${
+                  hasActiveTrade
+                    ? 'bg-sky-500/15 text-sky-600 border-sky-500/30'
+                    : shouldOpenTrade
+                      ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                      : 'bg-muted/50 text-muted-foreground border-border/50'
+                }`}
               >
-                {conditionsForDirection}/6 {signalDirection}
+                {hasActiveTrade ? (
+                  <><Target className="h-2.5 w-2.5 mr-0.5" /> IN TRADE</>
+                ) : shouldOpenTrade ? (
+                  <><Zap className="h-2.5 w-2.5 mr-0.5" /> TRADE</>
+                ) : (
+                  <><Eye className="h-2.5 w-2.5 mr-0.5" /> WATCH</>
+                )}
               </Badge>
             )}
           </div>
@@ -206,7 +203,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
       {stock.indicators ? (
         <div className="space-y-1.5">
           {/* Signal Strength Badge */}
-          {signalStrength && (
+          {signalStrength && signalType && (
             <div className="flex items-center gap-1.5">
               <Zap className="h-3 w-3 text-amber-500" />
               <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${strengthConfig[signalStrength].bg} ${strengthConfig[signalStrength].color}`}>
@@ -246,9 +243,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
             <div className="flex items-center justify-between mb-0.5">
               <span className="text-[10px] text-muted-foreground">Volume vs Avg</span>
               {stock.indicators.volumeSpike && (
-                <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20">
-                  Spike
-                </Badge>
+                <Badge variant="outline" className="text-[10px] px-1 py-0 h-4 bg-amber-500/10 text-amber-600 border-amber-500/20">Spike</Badge>
               )}
             </div>
             <VolumeBar current={stock.indicators.currentVolume} avg={stock.indicators.avgVolume} />
@@ -278,7 +273,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
                 <span className="text-[10px] font-mono text-muted-foreground w-5 text-right">{sellConditionsMet}/6</span>
               </div>
               {/* Scan reason */}
-              {scanReason && !signalType && (
+              {scanReason && (
                 <p className="text-[10px] text-muted-foreground truncate pt-0.5" title={scanReason}>
                   {scanReason}
                 </p>
@@ -299,7 +294,7 @@ function StockCard({ stock }: { stock: StockQuoteWithIndicators }) {
 export function MarketScanner() {
   const { stockQuotes, isRunning, quotes, scanResults } = useTradingStore();
 
-  // Sort stocks: signals first, then near-signals, then by condition count
+  // Sort stocks: active trades first, then signals, then near-signals
   const sortedStocks = [...stockQuotes].sort((a, b) => {
     const aScan = scanResults.find(r => r.symbol === a.symbol);
     const bScan = scanResults.find(r => r.symbol === b.symbol);

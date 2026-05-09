@@ -1,60 +1,89 @@
 import type { Indicators, Signal, SignalStrength, ScanResult, Candle } from './types';
 
-// Minimum conditions to generate a signal (out of 6) — lowered from 5 to 4
-const MIN_CONDITIONS_FOR_SIGNAL = 4;
+// ============================================================
+// Signal Generation Strategy
+// ============================================================
+// Design principle: ALWAYS show a signal for every stock.
+// The signal represents the current directional bias.
+// Trade execution is separate from signal display.
+// ============================================================
 
-// Minimum core conditions (out of 5 non-volume conditions) — lowered from 4 to 3
-const MIN_CORE_CONDITIONS = 3;
+// Minimum conditions to show a signal (for visibility) — 3/6 is enough to indicate a direction
+const MIN_CONDITIONS_FOR_SIGNAL = 3;
 
-// Signal cooldown: how long before a same-direction signal can be generated again (in ms)
-// 5 minutes for 5m timeframe — allows fresh signals after cooldown
-const SIGNAL_COOLDOWN_MS = 5 * 60 * 1000;
+// Minimum conditions to OPEN A TRADE (stricter) — 4/6 ensures quality
+const MIN_CONDITIONS_FOR_TRADE = 4;
 
-// ADX threshold — lowered from 18 to 15 for more sensitivity
-const ADX_THRESHOLD = 15;
+// Minimum CORE conditions (non-volume) for trade execution
+const MIN_CORE_CONDITIONS_FOR_TRADE = 3;
 
-// RSI thresholds — more balanced
-const RSI_BUY_THRESHOLD = 48;
-const RSI_SELL_THRESHOLD = 52;
+// ADX threshold — 12 for signal display, 15 for trade execution
+const ADX_THRESHOLD_SIGNAL = 12;
+const ADX_THRESHOLD_TRADE = 15;
 
-export function checkBuyConditions(price: number, indicators: Indicators): { passed: boolean; reasons: string[]; failedReasons: string[]; conditionsMet: number } {
+// RSI thresholds for signal display (wider)
+const RSI_BUY_SIGNAL = 45;
+const RSI_SELL_SIGNAL = 55;
+
+// RSI thresholds for trade execution (tighter)
+const RSI_BUY_TRADE = 48;
+const RSI_SELL_TRADE = 52;
+
+export function checkBuyConditions(
+  price: number,
+  indicators: Indicators,
+  mode: 'signal' | 'trade' = 'signal'
+): { passed: boolean; reasons: string[]; failedReasons: string[]; conditionsMet: number; coreConditionsMet: number } {
   const reasons: string[] = [];
   const failedReasons: string[] = [];
+
+  const rsiThreshold = mode === 'trade' ? RSI_BUY_TRADE : RSI_BUY_SIGNAL;
+  const adxThreshold = mode === 'trade' ? ADX_THRESHOLD_TRADE : ADX_THRESHOLD_SIGNAL;
+  const minConditions = mode === 'trade' ? MIN_CONDITIONS_FOR_TRADE : MIN_CONDITIONS_FOR_SIGNAL;
+  const minCore = mode === 'trade' ? MIN_CORE_CONDITIONS_FOR_TRADE : 2;
 
   // Core conditions
   if (price > indicators.ema9) { reasons.push('Price > EMA9 ✓'); } else { failedReasons.push('Price below EMA9'); }
   if (indicators.ema9 > indicators.ema20) { reasons.push('EMA9 > EMA20 ✓'); } else { failedReasons.push('EMA9 below EMA20'); }
-  if (indicators.rsi > RSI_BUY_THRESHOLD) { reasons.push(`RSI ${indicators.rsi.toFixed(1)} > ${RSI_BUY_THRESHOLD} ✓`); } else { failedReasons.push(`RSI ${indicators.rsi.toFixed(1)} <= ${RSI_BUY_THRESHOLD}`); }
-  if (indicators.adx > ADX_THRESHOLD) { reasons.push(`ADX ${indicators.adx.toFixed(1)} > ${ADX_THRESHOLD} ✓`); } else { failedReasons.push(`ADX ${indicators.adx.toFixed(1)} <= ${ADX_THRESHOLD}`); }
+  if (indicators.rsi > rsiThreshold) { reasons.push(`RSI ${indicators.rsi.toFixed(1)} > ${rsiThreshold} ✓`); } else { failedReasons.push(`RSI ${indicators.rsi.toFixed(1)} <= ${rsiThreshold}`); }
+  if (indicators.adx > adxThreshold) { reasons.push(`ADX ${indicators.adx.toFixed(1)} > ${adxThreshold} ✓`); } else { failedReasons.push(`ADX ${indicators.adx.toFixed(1)} <= ${adxThreshold}`); }
   if (indicators.plusDI > indicators.minusDI) { reasons.push('+DI > -DI ✓'); } else { failedReasons.push('+DI <= -DI'); }
 
   // Confirmation condition (nice to have)
   if (indicators.volumeSpike) { reasons.push('Volume spike ✓'); } else { failedReasons.push('No volume spike'); }
 
   const conditionsMet = reasons.length;
-
-  // Count core conditions (non-volume)
   const coreConditionsMet = reasons.filter(r =>
     r.includes('EMA9') || r.includes('RSI') || r.includes('ADX') || r.includes('DI') || r.includes('Price')
   ).length;
 
   return {
-    passed: conditionsMet >= MIN_CONDITIONS_FOR_SIGNAL && coreConditionsMet >= MIN_CORE_CONDITIONS,
+    passed: conditionsMet >= minConditions && coreConditionsMet >= minCore,
     reasons,
     failedReasons,
     conditionsMet,
+    coreConditionsMet,
   };
 }
 
-export function checkSellConditions(price: number, indicators: Indicators): { passed: boolean; reasons: string[]; failedReasons: string[]; conditionsMet: number } {
+export function checkSellConditions(
+  price: number,
+  indicators: Indicators,
+  mode: 'signal' | 'trade' = 'signal'
+): { passed: boolean; reasons: string[]; failedReasons: string[]; conditionsMet: number; coreConditionsMet: number } {
   const reasons: string[] = [];
   const failedReasons: string[] = [];
+
+  const rsiThreshold = mode === 'trade' ? RSI_SELL_TRADE : RSI_SELL_SIGNAL;
+  const adxThreshold = mode === 'trade' ? ADX_THRESHOLD_TRADE : ADX_THRESHOLD_SIGNAL;
+  const minConditions = mode === 'trade' ? MIN_CONDITIONS_FOR_TRADE : MIN_CONDITIONS_FOR_SIGNAL;
+  const minCore = mode === 'trade' ? MIN_CORE_CONDITIONS_FOR_TRADE : 2;
 
   // Core conditions
   if (price < indicators.ema9) { reasons.push('Price < EMA9 ✓'); } else { failedReasons.push('Price above EMA9'); }
   if (indicators.ema9 < indicators.ema20) { reasons.push('EMA9 < EMA20 ✓'); } else { failedReasons.push('EMA9 above EMA20'); }
-  if (indicators.rsi < RSI_SELL_THRESHOLD) { reasons.push(`RSI ${indicators.rsi.toFixed(1)} < ${RSI_SELL_THRESHOLD} ✓`); } else { failedReasons.push(`RSI ${indicators.rsi.toFixed(1)} >= ${RSI_SELL_THRESHOLD}`); }
-  if (indicators.adx > ADX_THRESHOLD) { reasons.push(`ADX ${indicators.adx.toFixed(1)} > ${ADX_THRESHOLD} ✓`); } else { failedReasons.push(`ADX ${indicators.adx.toFixed(1)} <= ${ADX_THRESHOLD}`); }
+  if (indicators.rsi < rsiThreshold) { reasons.push(`RSI ${indicators.rsi.toFixed(1)} < ${rsiThreshold} ✓`); } else { failedReasons.push(`RSI ${indicators.rsi.toFixed(1)} >= ${rsiThreshold}`); }
+  if (indicators.adx > adxThreshold) { reasons.push(`ADX ${indicators.adx.toFixed(1)} > ${adxThreshold} ✓`); } else { failedReasons.push(`ADX ${indicators.adx.toFixed(1)} <= ${adxThreshold}`); }
   if (indicators.minusDI > indicators.plusDI) { reasons.push('-DI > +DI ✓'); } else { failedReasons.push('-DI <= +DI'); }
 
   // Confirmation condition
@@ -66,23 +95,16 @@ export function checkSellConditions(price: number, indicators: Indicators): { pa
   ).length;
 
   return {
-    passed: conditionsMet >= MIN_CONDITIONS_FOR_SIGNAL && coreConditionsMet >= MIN_CORE_CONDITIONS,
+    passed: conditionsMet >= minConditions && coreConditionsMet >= minCore,
     reasons,
     failedReasons,
     conditionsMet,
+    coreConditionsMet,
   };
 }
 
 /**
  * Calculate signal strength based on conditions met and RSI range.
- *
- * BUY: STRONG = all 6 conditions + RSI in optimal range (55-75)
- *      MODERATE = 5+ conditions met (including core 3+)
- *      WEAK = exactly MIN_CONDITIONS_FOR_SIGNAL conditions
- *
- * SELL: STRONG = all 6 conditions + RSI in optimal range (25-45)
- *       MODERATE = 5+ conditions met
- *       WEAK = exactly MIN_CONDITIONS_FOR_SIGNAL conditions
  */
 function calculateSignalStrength(
   signalType: 'BUY' | 'SELL',
@@ -136,13 +158,13 @@ export function runStrategy(
 }
 
 /**
- * Detailed strategy with cooldown-based signal blocking.
- *
- * Signal blocking logic (IMPROVED):
- * - If last signal was same direction AND within cooldown period (5 min), block
- * - If last signal was same direction BUT cooldown expired, ALLOW new signal
- * - If last signal was opposite direction, always allow (opposite signals close existing trades)
- * - If no last signal, allow freely
+ * Detailed strategy that ALWAYS generates a signal for visibility.
+ * 
+ * Key design:
+ * - SIGNAL DISPLAY: If 3/6 conditions are met, show a signal (even if weak)
+ * - TRADE EXECUTION: Only marked with shouldOpenTrade=true if 4/6+ conditions met
+ * - NO COOLDOWN on signal display — cooldown is handled by the engine for trade execution only
+ * - Each stock always shows its current directional bias
  */
 export function runDetailedStrategy(
   stock: string,
@@ -154,119 +176,69 @@ export function runDetailedStrategy(
   lastSignalTimestamp: number = 0
 ): ScanResult {
   const prevCandle = candles.length >= 2 ? candles[candles.length - 2] : null;
-  const now = Date.now();
-  const isCooldownActive = lastSignalTimestamp > 0 && (now - lastSignalTimestamp) < SIGNAL_COOLDOWN_MS;
 
-  // Check buy conditions
-  const buyResult = checkBuyConditions(price, indicators);
-  const buyConditionsMet = buyResult.conditionsMet;
+  // Check buy conditions in both modes
+  const buySignalResult = checkBuyConditions(price, indicators, 'signal');
+  const buyTradeResult = checkBuyConditions(price, indicators, 'trade');
 
-  if (buyResult.passed) {
-    // Block only if same direction AND within cooldown
-    if (lastSignalType === 'BUY' && isCooldownActive) {
-      // BUY signal blocked by cooldown — but still report it for UI visibility
-      const remainingCooldown = Math.ceil((SIGNAL_COOLDOWN_MS - (now - lastSignalTimestamp)) / 1000);
-      return {
-        symbol: stock,
-        signal: null,
-        buyConditions: buyResult.reasons,
-        sellConditions: [],
-        reason: `BUY cooldown: ${remainingCooldown}s remaining (${buyConditionsMet}/6 conditions met)`,
-      };
-    }
+  // Check sell conditions in both modes
+  const sellSignalResult = checkSellConditions(price, indicators, 'signal');
+  const sellTradeResult = checkSellConditions(price, indicators, 'trade');
 
-    const { stopLoss, target } = calculateLevels('BUY', price, prevCandle, targetRatio);
-    const signalStrength = calculateSignalStrength('BUY', buyConditionsMet, indicators.rsi);
+  const buyConditionsMet = buySignalResult.conditionsMet;
+  const sellConditionsMet = sellSignalResult.conditionsMet;
+
+  // Determine the dominant direction
+  // If BUY conditions >= SELL conditions, show BUY; otherwise SELL
+  const dominantDirection = buyConditionsMet >= sellConditionsMet ? 'BUY' : 'SELL';
+  const dominantConditionsMet = dominantDirection === 'BUY' ? buyConditionsMet : sellConditionsMet;
+
+  // Only show a signal if at least MIN_CONDITIONS_FOR_SIGNAL conditions are met
+  if (dominantConditionsMet < MIN_CONDITIONS_FOR_SIGNAL) {
+    // Not enough conditions for even a weak signal
     return {
       symbol: stock,
-      signal: {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        stock,
-        signalType: 'BUY',
-        entryPrice: Math.round(price * 100) / 100,
-        stopLoss,
-        target,
-        indicators,
-        timeframe: '5m',
-        timestamp: Date.now(),
-        signalStrength,
-        conditionsPassed: buyResult.reasons,
-        conditionsFailed: buyResult.failedReasons,
-      },
-      buyConditions: buyResult.reasons,
-      sellConditions: [],
-      reason: `BUY [${signalStrength}]: ${buyResult.reasons.join(', ')}`,
+      signal: null,
+      buyConditions: buySignalResult.reasons,
+      sellConditions: sellSignalResult.reasons,
+      reason: `Buy ${buyConditionsMet}/6 | Sell ${sellConditionsMet}/6 — insufficient for signal`,
     };
   }
 
-  // Check sell conditions
-  const sellResult = checkSellConditions(price, indicators);
-  const sellConditionsMet = sellResult.conditionsMet;
+  // Generate the signal
+  const isBuy = dominantDirection === 'BUY';
+  const signalResult = isBuy ? buySignalResult : sellSignalResult;
+  const tradeResult = isBuy ? buyTradeResult : sellTradeResult;
+  const { stopLoss, target } = calculateLevels(dominantDirection, price, prevCandle, targetRatio);
+  const signalStrength = calculateSignalStrength(dominantDirection, dominantConditionsMet, indicators.rsi);
 
-  if (sellResult.passed) {
-    // Block only if same direction AND within cooldown
-    if (lastSignalType === 'SELL' && isCooldownActive) {
-      const remainingCooldown = Math.ceil((SIGNAL_COOLDOWN_MS - (now - lastSignalTimestamp)) / 1000);
-      return {
-        symbol: stock,
-        signal: null,
-        buyConditions: [],
-        sellConditions: sellResult.reasons,
-        reason: `SELL cooldown: ${remainingCooldown}s remaining (${sellConditionsMet}/6 conditions met)`,
-      };
-    }
+  // shouldOpenTrade: only true if trade-mode conditions pass (stricter)
+  const shouldOpenTrade = tradeResult.passed;
 
-    const { stopLoss, target } = calculateLevels('SELL', price, prevCandle, targetRatio);
-    const signalStrength = calculateSignalStrength('SELL', sellConditionsMet, indicators.rsi);
-    return {
-      symbol: stock,
-      signal: {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
-        stock,
-        signalType: 'SELL',
-        entryPrice: Math.round(price * 100) / 100,
-        stopLoss,
-        target,
-        indicators,
-        timeframe: '5m',
-        timestamp: Date.now(),
-        signalStrength,
-        conditionsPassed: sellResult.reasons,
-        conditionsFailed: sellResult.failedReasons,
-      },
-      buyConditions: [],
-      sellConditions: sellResult.reasons,
-      reason: `SELL [${signalStrength}]: ${sellResult.reasons.join(', ')}`,
-    };
-  }
+  const signal: Signal = {
+    id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    stock,
+    signalType: dominantDirection,
+    entryPrice: Math.round(price * 100) / 100,
+    stopLoss,
+    target,
+    indicators,
+    timeframe: '5m',
+    timestamp: Date.now(),
+    signalStrength,
+    conditionsPassed: signalResult.reasons,
+    conditionsFailed: signalResult.failedReasons,
+    shouldOpenTrade,
+  };
 
-  // No signal - provide brief reason
-  let reason: string;
-  const nearBuy = buyConditionsMet >= 3;
-  const nearSell = sellConditionsMet >= 3;
-
-  if (lastSignalType === 'BUY') {
-    reason = nearSell
-      ? `BUY active. Sell ${sellConditionsMet}/6 met`
-      : `BUY active. Watching for SELL`;
-  } else if (lastSignalType === 'SELL') {
-    reason = nearBuy
-      ? `SELL active. Buy ${buyConditionsMet}/6 met`
-      : `SELL active. Watching for BUY`;
-  } else {
-    reason = nearBuy
-      ? `Buy ${buyConditionsMet}/6 met (${buyResult.failedReasons.slice(0, 2).join(', ')})`
-      : nearSell
-        ? `Sell ${sellConditionsMet}/6 met (${sellResult.failedReasons.slice(0, 2).join(', ')})`
-        : `Buy ${buyConditionsMet}/6 | Sell ${sellConditionsMet}/6`;
-  }
+  const tradeLabel = shouldOpenTrade ? '📊 TRADE' : '👁️ WATCH';
 
   return {
     symbol: stock,
-    signal: null,
-    buyConditions: buyResult.reasons,
-    sellConditions: sellResult.reasons,
-    reason,
+    signal,
+    buyConditions: buySignalResult.reasons,
+    sellConditions: sellSignalResult.reasons,
+    reason: `${dominantDirection} [${signalStrength}] ${tradeLabel}: ${signalResult.reasons.join(', ')} (${dominantConditionsMet}/6)`,
   };
 }
 

@@ -48,6 +48,13 @@ export const NSE_SYMBOLS: Record<string, { yahoo: string; name: string; basePric
   // === High Beta / Momentum ===
   SUZLON:        { yahoo: 'SUZLON.NS',          name: 'Suzlon Energy',            basePrice: 42,    sector: 'Energy' },
   IFCI:          { yahoo: 'IFCI.NS',           name: 'IFCI Ltd',                 basePrice: 68,    sector: 'Finance' },
+  // === Additional Popular NSE Stocks ===
+  ASHOKLEY:      { yahoo: 'ASHOKLEY.NS',        name: 'Ashok Leyland',            basePrice: 168,   sector: 'Auto' },
+  BHARTIARTL:    { yahoo: 'BHARTIARTL.NS',       name: 'Bharti Airtel',            basePrice: 1830,  sector: 'Telecom' },
+  TATAMOTORS:    { yahoo: 'TATAMOTORS.NS',       name: 'Tata Motors',              basePrice: 980,   sector: 'Auto' },
+  DIVISLAB:      { yahoo: 'DIVISLAB.NS',        name: "Divi's Lab",               basePrice: 5420,  sector: 'Pharma' },
+  SBILIFE:       { yahoo: 'SBILIFE.NS',         name: 'SBI Life Insurance',       basePrice: 1780,  sector: 'Insurance' },
+  HDFCLIFE:      { yahoo: 'HDFCLIFE.NS',        name: 'HDFC Life',                basePrice: 680,   sector: 'Insurance' },
 };
 
 // ============================================================

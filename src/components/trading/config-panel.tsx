@@ -43,6 +43,7 @@ const NSE_SYMBOLS: Record<string, string> = {
   SUNPHARMA: 'Sun Pharma',
   DRREDDY: "Dr Reddy's Labs",
   CIPLA: 'Cipla Ltd',
+  DIVISLAB: "Divi's Lab",
   // FMCG & Consumer
   ITC: 'ITC Ltd',
   HINDUNILVR: 'Hindustan Unilever',
@@ -52,9 +53,16 @@ const NSE_SYMBOLS: Record<string, string> = {
   PNB: 'Punjab National Bank',
   IDFCFIRSTB: 'IDFC First Bank',
   YESBANK: 'Yes Bank',
+  IFCI: 'IFCI Ltd',
+  // Auto
+  ASHOKLEY: 'Ashok Leyland',
+  TATAMOTORS: 'Tata Motors',
+  // Telecom & Insurance
+  BHARTIARTL: 'Bharti Airtel',
+  SBILIFE: 'SBI Life Insurance',
+  HDFCLIFE: 'HDFC Life',
   // High Beta / Momentum
   SUZLON: 'Suzlon Energy',
-  IFCI: 'IFCI Ltd',
 };
 
 // Categorized for quick add
@@ -62,8 +70,10 @@ const SYMBOL_CATEGORIES = {
   'Blue Chip': ['RELIANCE', 'HDFCBANK', 'INFY', 'TCS', 'ICICIBANK', 'SBIN', 'KOTAKBANK', 'BAJFINANCE'],
   'Mid Cap': ['TATASTEEL', 'WIPRO', 'AXISBANK', 'SUNPHARMA', 'HCLTECH', 'MARUTI', 'ADANIENT', 'LT', 'HINDALCO'],
   'Energy & Power': ['ONGC', 'NTPC', 'POWERGRID', 'RPOWER'],
-  'Pharma & FMCG': ['DRREDDY', 'CIPLA', 'ITC', 'HINDUNILVR', 'TITAN'],
-  'High Beta': ['YESBANK', 'SUZLON', 'IFCI', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
+  'Pharma & FMCG': ['DRREDDY', 'CIPLA', 'DIVISLAB', 'ITC', 'HINDUNILVR', 'TITAN'],
+  'Auto & Telecom': ['ASHOKLEY', 'TATAMOTORS', 'BHARTIARTL'],
+  'Insurance & Finance': ['SBILIFE', 'HDFCLIFE', 'IFCI'],
+  'High Beta': ['YESBANK', 'SUZLON', 'NMDC', 'BANKBARODA', 'PNB', 'IDFCFIRSTB'],
 };
 
 const TIMEFRAMES = ['5m', '15m'] as const;

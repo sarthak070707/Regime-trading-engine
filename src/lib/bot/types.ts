@@ -38,6 +38,8 @@ export interface Signal {
   signalStrength: SignalStrength;
   conditionsPassed?: string[];
   conditionsFailed?: string[];
+  /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
+  shouldOpenTrade?: boolean;
 }
 
 export interface ScanResult {

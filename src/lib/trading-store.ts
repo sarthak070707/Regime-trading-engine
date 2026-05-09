@@ -39,6 +39,8 @@ export interface Signal {
   strength?: SignalStrength;
   conditionsPassed?: string[];
   conditionsFailed?: string[];
+  /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
+  shouldOpenTrade?: boolean;
 }
 
 export interface Trade {
@@ -95,6 +97,8 @@ export interface StockQuoteWithIndicators {
   recentCloses?: number[];
   signalType?: 'BUY' | 'SELL';
   signalStrength?: SignalStrength;
+  /** Whether this signal is strong enough to open a trade (4/6+ conditions met) */
+  shouldOpenTrade?: boolean;
 }
 
 export type MarketStatus = 'PRE_MARKET' | 'OPEN' | 'CLOSED';
@@ -143,7 +147,7 @@ const initialState: BotState = {
     riskPerTrade: 1.0,
     timeframe: '5m',
     dailyLossLimit: 3.0,
-    maxOpenTrades: 2,
+    maxOpenTrades: 5,
     targetRatio: 2.0,
     squareOffTime: '15:15',
     watchlist: ['RELIANCE', 'SBIN', 'TATASTEEL', 'HDFCBANK', 'INFY', 'ICICIBANK', 'TCS', 'WIPRO', 'AXISBANK', 'ADANIENT'],

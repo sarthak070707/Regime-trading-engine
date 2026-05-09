@@ -5,7 +5,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { ScrollArea } from '@/components/ui/scroll-area';
-import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Zap, Crosshair } from 'lucide-react';
+import { TrendingUp, TrendingDown, ArrowUpRight, ArrowDownRight, Zap, Crosshair, Target, Eye } from 'lucide-react';
 import type { Signal, SignalStrength } from '@/lib/trading-store';
 
 const strengthConfig: Record<SignalStrength, { label: string; color: string; bg: string; border: string }> = {
@@ -76,6 +76,21 @@ function SignalCard({ signal }: { signal: Signal }) {
             <Badge variant="outline" className={`text-[10px] px-1.5 py-0 h-4 ${sConfig.bg} ${sConfig.color} ${sConfig.border}`}>
               <Zap className="h-2.5 w-2.5 mr-0.5" />
               {sConfig.label}
+            </Badge>
+            {/* TRADE or WATCH badge */}
+            <Badge
+              variant="outline"
+              className={`text-[10px] px-1.5 py-0 h-4 ${
+                signal.shouldOpenTrade
+                  ? 'bg-amber-500/15 text-amber-600 border-amber-500/30'
+                  : 'bg-muted/50 text-muted-foreground border-border/50'
+              }`}
+            >
+              {signal.shouldOpenTrade ? (
+                <><Target className="h-2.5 w-2.5 mr-0.5" /> TRADE</>
+              ) : (
+                <><Eye className="h-2.5 w-2.5 mr-0.5" /> WATCH</>
+              )}
             </Badge>
           </div>
           <p className="text-[11px] text-muted-foreground mt-0.5">
