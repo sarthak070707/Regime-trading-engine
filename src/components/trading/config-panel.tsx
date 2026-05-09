@@ -186,7 +186,7 @@ export function ConfigPanel() {
   const isCustom = sym.length >= 2 && !isKnown;
 
   return (
-    <Card className="border-border/50">
+    <Card className="border-border/50 overflow-hidden">
       <CardHeader className="pb-3">
         <CardTitle className="text-sm font-medium flex items-center gap-2">
           <Settings className="h-4 w-4" />
@@ -196,7 +196,7 @@ export function ConfigPanel() {
           </Badge>
         </CardTitle>
       </CardHeader>
-      <CardContent className="space-y-4">
+      <CardContent className="space-y-4 overflow-y-auto max-h-[calc(100vh-280px)]">
         {/* Data Source Indicator */}
         <div className="flex items-center gap-2 p-2.5 rounded-lg bg-muted/40 border border-border/50">
           <Database className="h-4 w-4 text-sky-600" />
@@ -373,20 +373,20 @@ export function ConfigPanel() {
           </div>
 
           {/* Quick Add Categories */}
-          <ScrollArea className="max-h-48">
-            <div className="space-y-2">
+          <ScrollArea className="max-h-36">
+            <div className="space-y-1.5">
               {Object.entries(SYMBOL_CATEGORIES).map(([category, symbols]) => {
                 const available = symbols.filter(s => !localConfig.watchlist.includes(s));
                 if (available.length === 0) return null;
                 return (
                   <div key={category}>
-                    <p className="text-xs text-muted-foreground mb-1">{category}:</p>
+                    <p className="text-[10px] text-muted-foreground mb-0.5">{category}:</p>
                     <div className="flex flex-wrap gap-1">
                       {available.map((sym) => (
                         <button
                           key={sym}
                           onClick={() => addFromAvailable(sym)}
-                          className="text-xs px-2 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
+                          className="text-[10px] px-1.5 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
                         >
                           {sym}
                         </button>
@@ -399,7 +399,7 @@ export function ConfigPanel() {
           </ScrollArea>
         </div>
 
-        <Button onClick={handleSave} className="w-full gap-2" size="sm">
+        <Button onClick={handleSave} className="w-full gap-2 shrink-0" size="sm">
           <Save className="h-3.5 w-3.5" /> Save Configuration
         </Button>
       </CardContent>
