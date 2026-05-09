@@ -8,8 +8,7 @@ import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
 import { Badge } from '@/components/ui/badge';
-import { ScrollArea } from '@/components/ui/scroll-area';
-import { Settings, Save, Plus, X, Radio, Database, Search, Loader2, CheckCircle2, AlertCircle } from 'lucide-react';
+import { Settings, Save, Plus, X, Radio, Database, Search, Loader2, CheckCircle2, AlertCircle, ChevronDown, ChevronUp } from 'lucide-react';
 
 // Full list of known NSE symbols (synced with backend)
 const NSE_SYMBOLS: Record<string, string> = {
@@ -372,38 +371,73 @@ export function ConfigPanel() {
             )}
           </div>
 
-          {/* Quick Add Categories */}
-          <ScrollArea className="max-h-36">
-            <div className="space-y-1.5">
-              {Object.entries(SYMBOL_CATEGORIES).map(([category, symbols]) => {
-                const available = symbols.filter(s => !localConfig.watchlist.includes(s));
-                if (available.length === 0) return null;
-                return (
-                  <div key={category}>
-                    <p className="text-[10px] text-muted-foreground mb-0.5">{category}:</p>
-                    <div className="flex flex-wrap gap-1">
-                      {available.map((sym) => (
-                        <button
-                          key={sym}
-                          onClick={() => addFromAvailable(sym)}
-                          className="text-[10px] px-1.5 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
-                        >
-                          {sym}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </ScrollArea>
+          {/* Quick Add Categories — collapsible, properly clipped */}
+          <QuickAddCategories watchlist={localConfig.watchlist} onAdd={addFromAvailable} />
 
-          {/* Save — placed right after watchlist so it's always visible */}
+          {/* Save — always visible, never overlapped */}
           <Button onClick={handleSave} className="w-full gap-2" size="sm">
             <Save className="h-3.5 w-3.5" /> Save Configuration
           </Button>
         </div>
       </CardContent>
     </Card>
+  );
+}
+
+/** Collapsible quick-add section — shows first 2 categories, expand for rest */
+function QuickAddCategories({ watchlist, onAdd }: { watchlist: string[]; onAdd: (sym: string) => void }) {
+  const [expanded, setExpanded] = useState(false);
+
+  const entries = Object.entries(SYMBOL_CATEGORIES).filter(
+    ([, symbols]) => symbols.filter(s => !watchlist.includes(s)).length > 0
+  );
+
+  if (entries.length === 0) return null;
+
+  const visible = expanded ? entries : entries.slice(0, 2);
+  const hasMore = entries.length > 2;
+
+  return (
+    <div className="border border-border/40 rounded-md overflow-hidden">
+      <div
+        className="overflow-y-auto transition-all"
+        style={{ maxHeight: expanded ? 160 : 80 }}
+      >
+        <div className="p-2 space-y-1.5">
+          {visible.map(([category, symbols]) => {
+            const available = symbols.filter(s => !watchlist.includes(s));
+            if (available.length === 0) return null;
+            return (
+              <div key={category}>
+                <p className="text-[10px] text-muted-foreground mb-0.5">{category}:</p>
+                <div className="flex flex-wrap gap-1">
+                  {available.map((sym) => (
+                    <button
+                      key={sym}
+                      onClick={() => onAdd(sym)}
+                      className="text-[10px] px-1.5 py-0.5 rounded border border-border/50 hover:bg-accent/50 transition-colors"
+                    >
+                      {sym}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </div>
+      {hasMore && (
+        <button
+          onClick={() => setExpanded(!expanded)}
+          className="w-full flex items-center justify-center gap-1 py-1.5 text-[10px] text-muted-foreground hover:text-foreground hover:bg-muted/50 transition-colors border-t border-border/40"
+        >
+          {expanded ? (
+            <>Less <ChevronUp className="h-3 w-3" /></>
+          ) : (
+            <>{entries.length - 2} more categories <ChevronDown className="h-3 w-3" /></>
+          )}
+        </button>
+      )}
+    </div>
   );
 }
