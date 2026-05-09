@@ -1,0 +1,81 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model Trade {
+  id          String   @id @default(cuid())
+  stock       String
+  signalType  String   // BUY or SELL
+  entryPrice  Float
+  stopLoss    Float
+  target      Float
+  quantity    Int
+  status      String   // OPEN, CLOSED, CANCELLED
+  exitPrice   Float?
+  pnl         Float?
+  pnlPercent  Float?
+  entryTime   DateTime
+  exitTime    DateTime?
+  exitReason  String?  // TARGET_HIT, STOP_LOSS_HIT, OPPOSITE_SIGNAL, MARKET_CLOSE
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+}
+
+model Signal {
+  id         String   @id @default(cuid())
+  stock      String
+  signalType String   // BUY or SELL
+  entryPrice Float
+  stopLoss   Float
+  target     Float
+  rsi        Float
+  ema9       Float
+  ema20      Float
+  adx        Float
+  plusDI     Float
+  minusDI    Float
+  volume     Float
+  avgVolume  Float
+  timeframe  String
+  createdAt  DateTime @default(now())
+}
+
+model BotConfig {
+  id              String  @id @default(cuid())
+  capital         Float   @default(10000)
+  riskPerTrade    Float   @default(1.0)
+  timeframe       String  @default("5m")
+  dailyLossLimit  Float   @default(3.0)
+  maxOpenTrades   Int     @default(2)
+  targetRatio     Float   @default(2.0)
+  squareOffTime   String  @default("15:15")
+  isActive        Boolean @default(false)
+  watchlist       String  @default("RPOWER,YESBANK,SUZLON,IFCI,NMDC")
+  updatedAt       DateTime @updatedAt
+}
+
+model DailySummary {
+  id           String   @id @default(cuid())
+  date         String   @unique
+  totalTrades  Int      @default(0)
+  wins         Int      @default(0)
+  losses       Int      @default(0)
+  winRate      Float    @default(0)
+  totalPnl     Float    @default(0)
+  maxDrawdown  Float    @default(0)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+model BotLog {
+  id        String   @id @default(cuid())
+  level     String   // INFO, WARN, ERROR, SIGNAL, TRADE
+  message   String
+  data      String?  // JSON string
+  createdAt DateTime @default(now())
+}
