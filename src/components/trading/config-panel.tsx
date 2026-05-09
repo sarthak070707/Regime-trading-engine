@@ -397,11 +397,12 @@ export function ConfigPanel() {
               })}
             </div>
           </ScrollArea>
-        </div>
 
-        <Button onClick={handleSave} className="w-full gap-2 shrink-0" size="sm">
-          <Save className="h-3.5 w-3.5" /> Save Configuration
-        </Button>
+          {/* Save — placed right after watchlist so it's always visible */}
+          <Button onClick={handleSave} className="w-full gap-2" size="sm">
+            <Save className="h-3.5 w-3.5" /> Save Configuration
+          </Button>
+        </div>
       </CardContent>
     </Card>
   );
